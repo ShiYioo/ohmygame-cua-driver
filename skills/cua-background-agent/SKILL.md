@@ -10,7 +10,7 @@ Use this plugin when you need to observe and operate an already-open application
 ## Core Non-Intrusive Rules
 
 1. **Never interrupt the user**: Never fall back to shell `open`, `osascript ... activate`, `cliclick`, or desktop-wide input. If an app or control refuses background delivery (`background_unavailable`), report the refusal clearly to the user instead of trying to steal focus.
-2. **Use one named session per task**: Reuse the same `--session <name>` on `observe`, `click`, `type`, `set-value`, `batch`, and `verify` so snapshot `element_token`s, `since: "latest"` diffs, and the floating Agent Cursor stay consistent. Clean up with `omg cua-driver session end <name>` when done.
+2. **Use one named session consistently**: Reuse the exact same `--session <name>` on `observe`, `zoom`, `click`, `drag`, `scroll`, `type`, `set-value`, `batch`, and `verify`. Before any pixel `(x, y)` click/drag/batch or `zoom`, you MUST have called `observe(..., include_screenshot: true)` on that same `(pid, window_id)` using that exact same `session` label (snapshots belong to the session that read them). Clean up with `omg cua-driver session end <name>` when done.
 3. **Prefer panel target when selected**: If the user selected a target window in the **Background Agent** panel, read its `pid` and `window_id` from `omg panels` before calling `omg cua-driver windows`.
 
 ## Efficient Closed Loop

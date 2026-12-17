@@ -24,6 +24,7 @@ const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const sessions = new Map();
+const endedSessions = new Set();
 
 function ensureSession(name = "implicit") {
   if (!sessions.has(name)) {
@@ -50,6 +51,12 @@ function assertBackgroundTarget(params) {
 }
 
 function handleToolCall(name, params = {}) {
+  if (name !== "start_session" && name !== "end_session" && params.session && endedSessions.has(params.session)) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `session '${params.session}' has ended; call start_session with session '${params.session}' to start it again` }],
+    };
+  }
   switch (name) {
     case "list_windows": {
       const windows = [
@@ -77,7 +84,7 @@ function handleToolCall(name, params = {}) {
     }
 
     case "zoom": {
-      const out = { pid: params.pid, window_id: params.window_id, region: { x1: params.x1, y1: params.y1, x2: params.x2, y2: params.y2 } };
+      const out = { pid: params.pid, window_id: params.window_id, session: params.session ?? null, region: { x1: params.x1, y1: params.y1, x2: params.x2, y2: params.y2 } };
       return {
         structuredContent: out,
         content: [
@@ -187,6 +194,7 @@ function handleToolCall(name, params = {}) {
     }
 
     case "start_session": {
+      if (params.session) endedSessions.delete(params.session);
       const s = ensureSession(params.session);
       if (params.cursor_theme) s.theme = { ...s.theme, ...params.cursor_theme };
       if (params.cursor_motion) s.motion = { ...s.motion, ...params.cursor_motion };
@@ -197,6 +205,7 @@ function handleToolCall(name, params = {}) {
     case "end_session": {
       const key = params.session ?? "implicit";
       sessions.delete(key);
+      if (params.session) endedSessions.add(params.session);
       const out = { session: key, ended: true };
       return { structuredContent: out, content: [{ type: "text", text: JSON.stringify(out) }] };
     }

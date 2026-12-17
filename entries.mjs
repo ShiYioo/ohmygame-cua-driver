@@ -209,7 +209,7 @@ export function parseMcpResult(toolName, result) {
   return { text, structured, images };
 }
 
-/** Invokes an allowlisted non-intrusive tool on `cua-driver mcp` via `host.mcp`, auto-preparing the runtime if needed. */
+/** Invokes an allowlisted non-intrusive tool on `cua-driver mcp` via `host.mcp`, auto-preparing and auto-reviving ended sessions. */
 export async function callDriverTool(host, toolName, args = {}) {
   if (!ALLOWED_TOOL_SET.has(toolName)) {
     throw new Error(`Tool "${toolName}" is blocked: only non-intrusive background tools are allowed.`);
@@ -217,13 +217,32 @@ export async function callDriverTool(host, toolName, args = {}) {
   assertBackgroundArgs(args, toolName);
   const server = await resolveMcpServer(host);
   const cleanArgs = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+
+  const invoke = async () => {
+    try {
+      const raw = await host.mcp(server, "tools/call", { name: toolName, arguments: cleanArgs });
+      return parseMcpResult(toolName, raw);
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      if (/MCP server stopped|didn't start|ENOENT|ECONNREFUSED|not listening/i.test(msg)) {
+        invalidateMcpServer();
+      }
+      throw cause;
+    }
+  };
+
   try {
-    const raw = await host.mcp(server, "tools/call", { name: toolName, arguments: cleanArgs });
-    return parseMcpResult(toolName, raw);
+    return await invoke();
   } catch (cause) {
     const msg = cause instanceof Error ? cause.message : String(cause);
-    if (/MCP server stopped|didn't start|ENOENT|ECONNREFUSED|not listening/i.test(msg)) {
-      invalidateMcpServer();
+    const isLifecycle = toolName === "start_session" || toolName === "end_session";
+    if (!isLifecycle && cleanArgs.session && /session ['"].*['"] has ended|session_ended/i.test(msg)) {
+      const revived = await host.mcp(server, "tools/call", {
+        name: "start_session",
+        arguments: { session: cleanArgs.session, cursor_motion: FAST_CURSOR_MOTION },
+      });
+      parseMcpResult("start_session", revived);
+      return await invoke();
     }
     throw cause;
   }
@@ -436,6 +455,7 @@ export default [
       required: ["pid", "window_id", "x1", "y1", "x2", "y2"],
       properties: {
         ...WINDOW_PROPS,
+        session: SESSION_PROP,
         x1: { type: "number" },
         y1: { type: "number" },
         x2: { type: "number" },
@@ -448,6 +468,7 @@ export default [
       const parsed = await callDriverTool(host, "zoom", {
         pid,
         window_id,
+        session: normalizeSession(input.session),
         x1: input.x1,
         y1: input.y1,
         x2: input.x2,

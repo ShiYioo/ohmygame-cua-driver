@@ -89,6 +89,8 @@ function createStdioMcpHost({ inProject = true } = {}) {
     async mcp(server, method, params) {
       assert.equal(server.program, "cua-driver");
       assert.equal(server.args[0], "mcp");
+      assert.equal(server.env?.CUA_DRIVER_RS_TELEMETRY_ENABLED, "0");
+      assert.equal(server.env?.CUA_LOG, "error");
       await ready;
       return rpc(method, params);
     },
@@ -394,7 +396,8 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     assert.match(obs.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/window-1234-5678-\d+\.png$/);
     assert.equal("imageDataUrl" in obs.data, false);
 
-    const zoomed = await entryByName("zoom").run({ pid, window_id, x1: 10, y1: 10, x2: 120, y2: 80 }, host);
+    const zoomed = await entryByName("zoom").run({ pid, window_id, session: "bg-run", x1: 10, y1: 10, x2: 120, y2: 80 }, host);
+    assert.equal(zoomed.data.session, "bg-run");
     assert.match(zoomed.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/zoom-1234-5678-\d+\.png$/);
 
     const clickedToken = await entryByName("click").run({ pid, window_id, element_token: "s0000002a:14", session: "bg-run" }, host);
@@ -454,6 +457,11 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
 
     const ended = await entryByName("session").run({ action: "end", session: "bg-run" }, host);
     assert.equal(ended.data.ended, true);
+
+    // Calling observe on an ended session transparently auto-revives it instead of throwing session_ended
+    const revivedObs = await entryByName("observe").run({ pid, window_id, session: "bg-run", include_screenshot: false }, host);
+    assert.equal(revivedObs.data.snapshot_id, "s0000002a");
+
     // MCP server handle must be cached across all 14+ calls (only 1 host.which after status)
     assert.equal(harness.whichCalls - whichBeforeMcp, 1);
   } finally {

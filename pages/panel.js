@@ -24,6 +24,7 @@ const I18N = {
     cursorToggle: "Show AI floating cursor",
     cursorHint: "See where AI is clicking without moving your real mouse.",
     needWindow: "Choose a window first.",
+    permissionsHint: "Please grant Accessibility and Screen Recording permissions to CuaDriver in macOS System Settings → Privacy & Security, then click Refresh.",
   },
   "zh-CN": {
     checking: "检查中…",
@@ -47,6 +48,7 @@ const I18N = {
     cursorToggle: "显示 AI 悬浮光标",
     cursorHint: "让你看到 AI 正在点哪里，但不会移动你的真实鼠标。",
     needWindow: "请先选择一个窗口。",
+    permissionsHint: "请先在 macOS「系统设置 → 隐私与安全性」中为 CuaDriver 开启「辅助功能」和「屏幕录制」权限，开启后点右上角「刷新」即可。",
   },
 };
 
@@ -117,6 +119,12 @@ function renderWindows() {
   $("btn-preview").disabled = false;
 }
 
+function formatError(cause) {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  if (/permissions_pending|Accessibility or Screen Recording/i.test(message)) return t.permissionsHint;
+  return message;
+}
+
 async function run(btnId, fn) {
   const btn = btnId ? $(btnId) : null;
   if (btn) btn.setAttribute("busy", "");
@@ -124,7 +132,7 @@ async function run(btnId, fn) {
   try {
     await fn();
   } catch (cause) {
-    showError(cause instanceof Error ? cause.message : String(cause));
+    showError(formatError(cause));
   } finally {
     if (btn) btn.removeAttribute("busy");
     publishState();

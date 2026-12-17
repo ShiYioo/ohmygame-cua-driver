@@ -18,6 +18,7 @@ export const FAST_CURSOR_MOTION = Object.freeze({
   dwell_after_click_ms: 0,
 });
 const FAST_CURSOR_FLAGS = Object.freeze(["--glide-ms", "160", "--dwell-ms", "0"]);
+const QUIET_ENV = Object.freeze({ CUA_DRIVER_RS_TELEMETRY_ENABLED: "0", CUA_LOG: "error" });
 const VERSION_FILE = "cua-version.txt";
 const RELEASE_BASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_VERSION}`;
 
@@ -307,15 +308,16 @@ export function resolveMcpServer(host) {
       if (!existing || existing.status !== "running") {
         host.progress("Starting background Cua Driver daemon…");
         await host.process.start("daemon", "cua-driver", ["serve", "--socket", sockPath, ...FAST_CURSOR_FLAGS], {
+          env: QUIET_ENV,
           replace: true,
           ready: { pattern: "Cua Driver daemon listening on", timeoutMs: 30_000 },
         });
       }
-      cachedServer = { program: "cua-driver", args: ["mcp", "--socket", sockPath], timeoutMs: 60_000 };
+      cachedServer = { program: "cua-driver", args: ["mcp", "--socket", sockPath], env: QUIET_ENV, timeoutMs: 60_000 };
       return cachedServer;
     }
 
-    cachedServer = { program: "cua-driver", args: ["mcp", ...FAST_CURSOR_FLAGS], timeoutMs: 60_000 };
+    cachedServer = { program: "cua-driver", args: ["mcp", ...FAST_CURSOR_FLAGS], env: QUIET_ENV, timeoutMs: 60_000 };
     return cachedServer;
   })().finally(() => {
     inflightServer = undefined;
