@@ -277,12 +277,14 @@ export default [
       let daemon = "";
       let checkOnly = false;
       try {
-        const ver = await host.run("cua-driver", ["--version"], { progress: false, timeoutMs: 15_000 });
-        version = (ver.stdout || ver.output || "").trim().split("\n").at(-1) ?? version;
+        if (!managed) {
+          const ver = await host.run("cua-driver", ["--version"], { progress: false, timeoutMs: 15_000 });
+          version = (ver.stdout || ver.output || "").trim().split("\n").at(-1) ?? version;
+        }
         if (managed && process.platform === "darwin" && host.process) {
           const proc = await host.process.get("daemon");
           daemon = proc?.status === "running" ? `managed daemon running (pid ${proc.pid})` : "managed daemon starts automatically on demand";
-        } else {
+        } else if (!managed) {
           const st = await host.run("cua-driver", ["status"], { progress: false, timeoutMs: 15_000 });
           daemon = (st.stdout || st.output || "").trim();
         }

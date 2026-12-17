@@ -6,11 +6,14 @@ const I18N = {
     checking: "Checking…",
     ready: "Ready · Won't interrupt you",
     needsSetup: "One-time setup",
-    updateBtn: "Update runtime",
+    needsUpdate: "Update ready",
     refresh: "Refresh",
     setupTitle: "Let AI work in the background",
     setupDesc: "AI can view and operate another window without stealing your mouse or keyboard. Click once to download the runtime.",
     setupBtn: "Enable Now",
+    updateTitle: "Runtime update available",
+    updateDesc: "A newer version of Cua Driver is bundled with this plugin. Click once to update quietly.",
+    updateBtn: "Update Now",
     downloading: "Downloading…",
     stepPick: "1. Choose a window for AI",
     noWindows: "No open windows found — click Refresh",
@@ -26,11 +29,14 @@ const I18N = {
     checking: "检查中…",
     ready: "已就绪 · 不打扰模式",
     needsSetup: "需首次启用",
-    updateBtn: "更新组件",
+    needsUpdate: "组件待更新",
     refresh: "刷新",
     setupTitle: "让 AI 在后台帮你操作窗口",
     setupDesc: "AI 操作游戏或软件窗口时，不会抢走你的鼠标和键盘焦点。点击一次即可自动下载并完成准备。",
     setupBtn: "一键启用",
+    updateTitle: "组件有新版本",
+    updateDesc: "插件已适配新版 Cua Driver，点击一次即可平滑更新。",
+    updateBtn: "一键更新",
     downloading: "正在自动准备…",
     stepPick: "1. 选择要让 AI 操作的窗口",
     noWindows: "暂未找到打开的窗口，请点右上角刷新",
@@ -133,10 +139,15 @@ function clearPreview() {
 
 async function loadReadyState() {
   const res = await omg.call("cua_driver_status");
-  state.ready = Boolean(res?.data?.found);
+  const found = Boolean(res?.data?.found);
+  const needsUpdate = found && Boolean(res?.data?.updateAvailable);
+  state.ready = found && !needsUpdate;
+
   $("status-badge").setAttribute("tone", state.ready ? "good" : "info");
-  $("status-badge").textContent = state.ready ? t.ready : t.needsSetup;
-  $("btn-update").hidden = !res?.data?.updateAvailable;
+  $("status-badge").textContent = state.ready ? t.ready : needsUpdate ? t.needsUpdate : t.needsSetup;
+  $("setup-view").setAttribute("heading", needsUpdate ? t.updateTitle : t.setupTitle);
+  $("setup-view").setAttribute("description", needsUpdate ? t.updateDesc : t.setupDesc);
+  $("btn-setup").textContent = needsUpdate ? t.updateBtn : t.setupBtn;
   $("setup-view").hidden = state.ready;
   $("ready-view").hidden = !state.ready;
 
@@ -155,12 +166,6 @@ async function refresh() {
 
 function wireEvents() {
   $("btn-refresh").addEventListener("click", () => void refresh());
-  $("btn-update").addEventListener("click", () =>
-    void run("btn-update", async () => {
-      await omg.call("cua_driver_prepare", {});
-      await loadReadyState();
-    }),
-  );
 
   $("btn-setup").addEventListener("click", () =>
     void run("btn-setup", async () => {

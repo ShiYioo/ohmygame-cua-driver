@@ -223,6 +223,7 @@ async function downloadWithProgress(host, url) {
 }
 
 let inflightPrepare;
+let inflightServer;
 let cachedServer;
 
 /** Clears cached MCP server handle (on runtime upgrade or connection drop). */
@@ -284,36 +285,40 @@ export async function isManagedOutdated(host, executable) {
 /**
  * Resolves `cua-driver`, automatically downloading or upgrading `host.data/runtime`
  * whenever the plugin's pinned `CUA_VERSION` is missing or newer, ensures the
- * managed macOS daemon is running with snappy cursor timing, and caches the
- * resolved MCP server descriptor in-process to avoid per-call IPC overhead.
+ * managed macOS daemon is running with snappy cursor timing, and deduplicates +
+ * caches the resolved MCP server descriptor in-process.
  */
-export async function resolveMcpServer(host) {
-  if (cachedServer) return cachedServer;
-
-  let executable = await host.which("cua-driver");
-  if (!executable || (await isManagedOutdated(host, executable))) {
-    await prepareRuntime(host);
-    executable = await host.which("cua-driver");
-    if (!executable) {
-      throw new Error("Cua Driver finished downloading but wasn't resolved by host.which. Try again.");
+export function resolveMcpServer(host) {
+  if (cachedServer) return Promise.resolve(cachedServer);
+  inflightServer ??= (async () => {
+    let executable = await host.which("cua-driver");
+    if (!executable || (await isManagedOutdated(host, executable))) {
+      await prepareRuntime(host);
+      executable = await host.which("cua-driver");
+      if (!executable) {
+        throw new Error("Cua Driver finished downloading but wasn't resolved by host.which. Try again.");
+      }
     }
-  }
 
-  const managed = isManagedExecutable(host, executable);
-  if (managed && process.platform === "darwin" && host.process) {
-    const sockPath = path.join(host.data, "cua.sock");
-    const existing = await host.process.get("daemon");
-    if (!existing || existing.status !== "running") {
-      host.progress("Starting background Cua Driver daemon…");
-      await host.process.start("daemon", "cua-driver", ["serve", "--socket", sockPath, ...FAST_CURSOR_FLAGS], {
-        replace: true,
-        ready: { pattern: "Cua Driver daemon listening on", timeoutMs: 30_000 },
-      });
+    const managed = isManagedExecutable(host, executable);
+    if (managed && process.platform === "darwin" && host.process) {
+      const sockPath = path.join(host.data, "cua.sock");
+      const existing = await host.process.get("daemon");
+      if (!existing || existing.status !== "running") {
+        host.progress("Starting background Cua Driver daemon…");
+        await host.process.start("daemon", "cua-driver", ["serve", "--socket", sockPath, ...FAST_CURSOR_FLAGS], {
+          replace: true,
+          ready: { pattern: "Cua Driver daemon listening on", timeoutMs: 30_000 },
+        });
+      }
+      cachedServer = { program: "cua-driver", args: ["mcp", "--socket", sockPath], timeoutMs: 60_000 };
+      return cachedServer;
     }
-    cachedServer = { program: "cua-driver", args: ["mcp", "--socket", sockPath], timeoutMs: 60_000 };
+
+    cachedServer = { program: "cua-driver", args: ["mcp", ...FAST_CURSOR_FLAGS], timeoutMs: 60_000 };
     return cachedServer;
-  }
-
-  cachedServer = { program: "cua-driver", args: ["mcp", ...FAST_CURSOR_FLAGS], timeoutMs: 60_000 };
-  return cachedServer;
+  })().finally(() => {
+    inflightServer = undefined;
+  });
+  return inflightServer;
 }
