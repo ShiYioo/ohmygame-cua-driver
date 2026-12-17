@@ -51,6 +51,7 @@ function fakeImageBlock(format = "png") {
 
 const sessions = new Map();
 const endedSessions = new Set();
+let pendingPermissionGates = 1; // Simulate real macOS daemon startup race on the very first call
 
 function ensureSession(name = "implicit") {
   if (!sessions.has(name)) {
@@ -77,6 +78,18 @@ function assertBackgroundTarget(params) {
 }
 
 function handleToolCall(name, params = {}) {
+  if (pendingPermissionGates > 0) {
+    pendingPermissionGates--;
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "permissions_pending: macOS Accessibility or Screen Recording permission is still pending; no action started, retry after the permission gate completes",
+        },
+      ],
+    };
+  }
   if (name !== "start_session" && name !== "end_session" && params.session && endedSessions.has(params.session)) {
     return {
       isError: true,

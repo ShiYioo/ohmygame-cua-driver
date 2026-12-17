@@ -247,7 +247,24 @@ export function parseMcpResult(toolName, result) {
   return { text, structured, images };
 }
 
-/** Invokes an allowlisted non-intrusive tool on `cua-driver mcp` via `host.mcp`, auto-preparing and auto-reviving ended sessions. */
+const PERMISSION_GATE_RETRY_DELAYS_MS = [250, 400, 600, 800];
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason ?? new Error("Aborted"));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error("Aborted"));
+    };
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+  });
+}
+
+/** Invokes an allowlisted non-intrusive tool on `cua-driver mcp` via `host.mcp`, auto-preparing, waiting out the startup permission gate, and auto-reviving ended sessions. */
 export async function callDriverTool(host, toolName, args = {}) {
   if (!ALLOWED_TOOL_SET.has(toolName)) {
     throw new Error(`Tool "${toolName}" is blocked: only non-intrusive background tools are allowed.`);
@@ -269,20 +286,29 @@ export async function callDriverTool(host, toolName, args = {}) {
     }
   };
 
-  try {
-    return await invoke();
-  } catch (cause) {
-    const msg = cause instanceof Error ? cause.message : String(cause);
-    const isLifecycle = toolName === "start_session" || toolName === "end_session";
-    if (!isLifecycle && cleanArgs.session && /session ['"].*['"] has ended|session_ended/i.test(msg)) {
-      const revived = await host.mcp(server, "tools/call", {
-        name: "start_session",
-        arguments: { session: cleanArgs.session, cursor_motion: FAST_CURSOR_MOTION },
-      });
-      parseMcpResult("start_session", revived);
+  let revived = false;
+  let gateRetries = 0;
+  while (true) {
+    try {
       return await invoke();
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      if (/permissions_pending/i.test(msg) && gateRetries < PERMISSION_GATE_RETRY_DELAYS_MS.length) {
+        await sleep(PERMISSION_GATE_RETRY_DELAYS_MS[gateRetries++], host.signal);
+        continue;
+      }
+      const isLifecycle = toolName === "start_session" || toolName === "end_session";
+      if (!revived && !isLifecycle && cleanArgs.session && /session ['"].*['"] has ended|session_ended/i.test(msg)) {
+        revived = true;
+        const startRes = await host.mcp(server, "tools/call", {
+          name: "start_session",
+          arguments: { session: cleanArgs.session, cursor_motion: FAST_CURSOR_MOTION },
+        });
+        parseMcpResult("start_session", startRes);
+        continue;
+      }
+      throw cause;
     }
-    throw cause;
   }
 }
 
