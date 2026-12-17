@@ -19,6 +19,14 @@ if (args[0] !== "mcp") {
   process.exit(2);
 }
 
+// Mirror real `cua-driver mcp`: reject serve-only flags like --glide-ms / --dwell-ms
+for (const flag of args.slice(1)) {
+  if (flag === "--glide-ms" || flag === "--dwell-ms") {
+    process.stderr.write(`unexpected argument '${flag}' for cua-driver mcp\n`);
+    process.exit(2);
+  }
+}
+
 // Minimal 1x1 transparent PNG
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -94,6 +102,7 @@ function handleToolCall(name, params = {}) {
         window_id: params.window_id,
         max_image_dimension: params.max_image_dimension ?? null,
         screenshot_format: params.screenshot_format ?? null,
+        ...(params.include_screenshot !== false ? { screenshot_width: 1280, screenshot_height: 720 } : {}),
         tree_markdown: "[14] button \"Start\" (s0000002a:14)\n[15] textfield \"Player\" (s0000002a:15)",
       };
       const content = [{ type: "text", text: JSON.stringify(out) }];
@@ -197,6 +206,9 @@ function handleToolCall(name, params = {}) {
         delivery_mode: params.delivery_mode,
         foreground_fallback: params.foreground_fallback,
         observe: params.observe ?? null,
+        ...(params.observe?.include_screenshot
+          ? { observation: { ok: true, state: { screenshot_width: 1280, screenshot_height: 720 } } }
+          : {}),
         steps: (params.steps ?? []).map((s) => ({ tool: s.tool, args: s.args ?? {}, ok: true })),
       };
       const content = [{ type: "text", text: JSON.stringify(out) }];
@@ -232,33 +244,9 @@ function handleToolCall(name, params = {}) {
       return { structuredContent: out, content: [{ type: "text", text: JSON.stringify(out) }] };
     }
 
-    case "get_agent_cursor_state": {
-      const s = ensureSession(params.session);
-      return { structuredContent: s, content: [{ type: "text", text: JSON.stringify(s) }] };
-    }
-
     case "set_agent_cursor_enabled": {
       const s = ensureSession(params.session);
       s.enabled = Boolean(params.enabled);
-      return { structuredContent: s, content: [{ type: "text", text: JSON.stringify(s) }] };
-    }
-
-    case "set_agent_cursor_motion": {
-      const s = ensureSession(params.session);
-      const { session: _session, ...motion } = params;
-      s.motion = { ...s.motion, ...motion };
-      return { structuredContent: s, content: [{ type: "text", text: JSON.stringify(s) }] };
-    }
-
-    case "set_agent_cursor_theme": {
-      const s = ensureSession(params.session);
-      s.theme = { theme_id: params.theme_id, reduced_motion: params.reduced_motion ?? "auto" };
-      return { structuredContent: s, content: [{ type: "text", text: JSON.stringify(s) }] };
-    }
-
-    case "set_agent_cursor_badge": {
-      const s = ensureSession(params.session);
-      s.badge = { show_session_label: Boolean(params.show_session_label) };
       return { structuredContent: s, content: [{ type: "text", text: JSON.stringify(s) }] };
     }
 

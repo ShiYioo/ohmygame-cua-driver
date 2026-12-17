@@ -18,7 +18,6 @@ import entries, {
   DEFAULT_IMAGE_DIMENSION,
   DEFAULT_SCREENSHOT_FORMAT,
   normalizeHotkeySignature,
-  readImageDimensions,
   sanitizeBatchSteps,
 } from "../entries.mjs";
 import { CUA_VERSION, FAST_CURSOR_MOTION, invalidateMcpServer, isManagedOutdated, RELEASE_ASSETS, unpackRelease, untar, unzip } from "../runtime.mjs";
@@ -91,7 +90,7 @@ function createStdioMcpHost({ inProject = true } = {}) {
     },
     async mcp(server, method, params) {
       assert.equal(server.program, "cua-driver");
-      assert.equal(server.args[0], "mcp");
+      assert.deepEqual(server.args, ["mcp"]);
       assert.equal(server.env?.CUA_DRIVER_RS_TELEMETRY_ENABLED, "0");
       assert.equal(server.env?.CUA_LOG, "error");
       await ready;
@@ -224,15 +223,6 @@ test("non-intrusive guardrails block foreground, desktop takeover, disallowed to
   assert.equal("post_action_wait" in sanitized[0].args, false);
   assert.equal(sanitized[1].args.post_action_wait, "none");
   assert.equal(sanitized[2].args.post_action_wait, "default");
-
-  // PNG and JPEG dimension extraction
-  const png1x1 = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-    "base64",
-  );
-  assert.deepEqual(readImageDimensions(png1x1), { width: 1, height: 1 });
-  const jpeg1280x720 = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0xd0, 0x05, 0x00, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
-  assert.deepEqual(readImageDimensions(jpeg1280x720), { width: 1280, height: 720 });
 });
 
 test("status handles missing binary and untrusted omg plugin check mode gracefully", async () => {
@@ -367,6 +357,7 @@ test("pure-Node untar, unzip, SHA-256 verification, and auto-prepare work cleanl
       },
     );
     assert.equal(outdatedStatus.data.updateAvailable, true);
+    assert.equal(outdatedStatus.data.ready, false);
     assert.equal(outdatedStatus.data.targetVersion, CUA_VERSION);
 
     // Once synced to CUA_VERSION, isManagedOutdated is false and prepare skips download
@@ -421,8 +412,8 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     assert.equal(obs.data.snapshot_id, "s0000002a");
     assert.equal(obs.data.max_image_dimension, DEFAULT_IMAGE_DIMENSION);
     assert.equal(obs.data.screenshot_format, DEFAULT_SCREENSHOT_FORMAT);
-    assert.equal(obs.data.screenshotWidth, 1280);
-    assert.equal(obs.data.screenshotHeight, 720);
+    assert.equal(obs.data.screenshot_width, 1280);
+    assert.equal(obs.data.screenshot_height, 720);
     assert.match(obs.text, /Coordinate space: 1280x720 px/);
     assert.match(obs.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/window-1234-5678-\d+\.jpg$/);
     assert.equal("imageDataUrl" in obs.data, false);
@@ -479,8 +470,7 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     assert.equal(batched.data.steps[0].args.scope, "window");
     assert.equal("post_action_wait" in batched.data.steps[0].args, false);
     assert.equal(batched.data.steps[2].args.post_action_wait, "none");
-    assert.equal(batched.data.screenshotWidth, 1280);
-    assert.equal(batched.data.screenshotHeight, 720);
+    assert.match(batched.text, /Coordinate space: 1280x720 px/);
     assert.match(batched.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/batch-1234-5678-\d+\.jpg$/);
 
     const verified = await entryByName("verify").run(

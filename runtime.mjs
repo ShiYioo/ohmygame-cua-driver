@@ -17,7 +17,10 @@ export const FAST_CURSOR_MOTION = Object.freeze({
   glide_duration_ms: 80,
   dwell_after_click_ms: 0,
 });
-const FAST_CURSOR_FLAGS = Object.freeze(["--glide-ms", "80", "--dwell-ms", "0"]);
+const FAST_CURSOR_FLAGS = Object.freeze([
+  "--glide-ms", String(FAST_CURSOR_MOTION.glide_duration_ms),
+  "--dwell-ms", String(FAST_CURSOR_MOTION.dwell_after_click_ms),
+]);
 const QUIET_ENV = Object.freeze({ CUA_DRIVER_RS_TELEMETRY_ENABLED: "0", CUA_LOG: "error" });
 const VERSION_FILE = "cua-version.txt";
 const RELEASE_BASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_VERSION}`;
@@ -317,7 +320,7 @@ export function resolveMcpServer(host) {
       return cachedServer;
     }
 
-    cachedServer = { program: "cua-driver", args: ["mcp", ...FAST_CURSOR_FLAGS], env: QUIET_ENV, timeoutMs: 60_000 };
+    cachedServer = { program: "cua-driver", args: ["mcp"], env: QUIET_ENV, timeoutMs: 60_000 };
     return cachedServer;
   })().finally(() => {
     inflightServer = undefined;

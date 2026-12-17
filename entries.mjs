@@ -59,7 +59,7 @@ const TREE_FORMATS = ["markdown", "elements", "both"];
 
 const AUTO_PREPARE_HINT =
   `Cua Driver ${CUA_VERSION} hasn't been downloaded yet. It downloads automatically on first use, ` +
-  `or click "Prepare" in the Background Agent panel (CLI: omg cua-driver prepare).`;
+  `or click "Enable Now" in the Background Agent panel (CLI: omg cua-driver prepare).`;
 
 const MEDIA_REL_PREFIX = ".ohmygame/media/plugins/cua-driver";
 
@@ -116,6 +116,30 @@ const POST_ACTION_WAIT_PROP = {
   default: "none",
   description: '"none" (default, fast) skips the 300ms dialog/menu wait; pass "default" when opening a native menu or dialog',
 };
+
+const SCREENSHOT_CAPTURE_PROPS = {
+  max_image_dimension: {
+    type: "integer",
+    minimum: 0,
+    default: DEFAULT_IMAGE_DIMENSION,
+    description: `Long-edge pixel cap (default ${DEFAULT_IMAGE_DIMENSION}, shared by observe & batch; 0 = native)`,
+  },
+  screenshot_format: {
+    type: "string",
+    enum: SCREENSHOT_FORMATS,
+    default: DEFAULT_SCREENSHOT_FORMAT,
+    description: 'Image format: "jpeg" (default, ~6x smaller) or "png"',
+  },
+  screenshot_quality: { type: "integer", minimum: 1, maximum: 95, description: "JPEG quality 1-95 (default 85)" },
+};
+
+function screenshotDefaults(opts = {}) {
+  return {
+    max_image_dimension: opts.max_image_dimension ?? DEFAULT_IMAGE_DIMENSION,
+    screenshot_format: opts.screenshot_format ?? DEFAULT_SCREENSHOT_FORMAT,
+    ...(opts.screenshot_quality !== undefined ? { screenshot_quality: opts.screenshot_quality } : {}),
+  };
+}
 
 /** Canonicalizes a key chord (`["Command", "Shift", "Tab"]` -> `"cmd+shift+tab"`). */
 export function normalizeHotkeySignature(keys) {
@@ -262,62 +286,24 @@ export async function callDriverTool(host, toolName, args = {}) {
   }
 }
 
-/** Extracts `{ width, height }` from a PNG or JPEG buffer without external dependencies. */
-export function readImageDimensions(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 11) return undefined;
-  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-  }
-  if (buf[0] === 0xff && buf[1] === 0xd8) {
-    let i = 2;
-    while (i + 3 < buf.length) {
-      if (buf[i] !== 0xff) {
-        i++;
-        continue;
-      }
-      while (i < buf.length && buf[i] === 0xff) i++;
-      if (i >= buf.length) break;
-      const marker = buf[i++];
-      if (marker === 0xd9 || marker === 0xda) break;
-      if ((marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) continue;
-      if (i + 1 >= buf.length) break;
-      const len = buf.readUInt16BE(i);
-      if (len < 2 || i + len > buf.length) break;
-      if (
-        (marker >= 0xc0 && marker <= 0xc3) ||
-        (marker >= 0xc5 && marker <= 0xc7) ||
-        (marker >= 0xc9 && marker <= 0xcb) ||
-        (marker >= 0xcd && marker <= 0xcf)
-      ) {
-        if (len >= 7) return { width: buf.readUInt16BE(i + 5), height: buf.readUInt16BE(i + 3) };
-        break;
-      }
-      i += len;
-    }
-  }
-  return undefined;
-}
-
 /** Saves returned screenshots via `host.save` (auto-added to entry `files` by OhMyGame) without bloating `data` with base64. */
 async function withSavedScreenshots(host, prefix, parsed, fallbackText, fallbackData) {
   let screenshotFile;
-  let dims;
-  if (parsed.images.length > 0) {
+  if (parsed.images.length > 0 && host.project && typeof host.save === "function") {
     for (const [index, img] of parsed.images.entries()) {
-      const buf = Buffer.from(img.data, "base64");
-      if (index === 0) dims = readImageDimensions(buf);
-      if (host.project && typeof host.save === "function") {
-        const ext = img.mimeType === "image/jpeg" ? "jpg" : img.mimeType === "image/webp" ? "webp" : "png";
-        const filename = `${prefix}-${Date.now()}${index ? `-${index}` : ""}.${ext}`;
-        await host.save(filename, buf);
-        if (index === 0) screenshotFile = `${MEDIA_REL_PREFIX}/${filename}`;
-      }
+      const ext = img.mimeType === "image/jpeg" ? "jpg" : img.mimeType === "image/webp" ? "webp" : "png";
+      const filename = `${prefix}-${Date.now()}${index ? `-${index}` : ""}.${ext}`;
+      await host.save(filename, Buffer.from(img.data, "base64"));
+      if (index === 0) screenshotFile = `${MEDIA_REL_PREFIX}/${filename}`;
     }
   }
   const baseData = parsed.structured && typeof parsed.structured === "object" ? parsed.structured : fallbackData;
+  const state = baseData?.observation?.state ?? baseData;
+  const width = Number.isInteger(state?.screenshot_width) ? state.screenshot_width : undefined;
+  const height = Number.isInteger(state?.screenshot_height) ? state.screenshot_height : undefined;
   let text = parsed.text || fallbackText;
-  if (dims && !text.includes(`size=${dims.width}x${dims.height}`) && !text.includes(`${dims.width}×${dims.height}`)) {
-    text = `${text}\nCoordinate space: ${dims.width}x${dims.height} px`;
+  if (width && height && !text.includes(`size=${width}x${height}`) && !text.includes(`${width}×${height}`)) {
+    text = `${text}\nCoordinate space: ${width}x${height} px`;
   }
   return {
     text,
@@ -325,8 +311,23 @@ async function withSavedScreenshots(host, prefix, parsed, fallbackText, fallback
       ...baseData,
       ...(parsed.images.length ? { screenshotCount: parsed.images.length } : {}),
       ...(screenshotFile ? { screenshotFile } : {}),
-      ...(dims ? { screenshotWidth: dims.width, screenshotHeight: dims.height } : {}),
     },
+  };
+}
+
+/** Shared runner for window-scoped background mouse/keyboard actions. */
+async function runWindowAction(host, toolName, input, extraArgs, fallbackText, extraFallbackData) {
+  const target = buildWindowTarget(input);
+  const { text, structured } = await callDriverTool(host, toolName, {
+    target,
+    delivery_mode: BG,
+    ...extraArgs,
+    post_action_wait: input.post_action_wait ?? "none",
+    session: normalizeSession(input.session),
+  });
+  return {
+    text: text || fallbackText(target),
+    data: structured ?? { target, delivery_mode: BG, ...extraFallbackData },
   };
 }
 
@@ -384,7 +385,7 @@ export default [
         ].join("\n"),
         data: {
           found: true,
-          ready: true,
+          ready: !updateAvailable,
           managed,
           updateAvailable,
           targetVersion: CUA_VERSION,
@@ -473,9 +474,7 @@ export default [
         since: { type: "string", description: 'Pass "latest" or a prior snapshot_id for diff-only reads' },
         max_elements: { type: "integer", minimum: 1, maximum: 2000 },
         max_depth: { type: "integer", minimum: 1, maximum: 50 },
-        max_image_dimension: { type: "integer", minimum: 0, default: DEFAULT_IMAGE_DIMENSION, description: `Long-edge pixel cap (default ${DEFAULT_IMAGE_DIMENSION}, matches batch; 0 = native)` },
-        screenshot_format: { type: "string", enum: SCREENSHOT_FORMATS, default: DEFAULT_SCREENSHOT_FORMAT, description: 'Image format: "jpeg" (default, ~6x smaller) or "png"' },
-        screenshot_quality: { type: "integer", minimum: 1, maximum: 95, description: "JPEG quality 1-95 (default 85)" },
+        ...SCREENSHOT_CAPTURE_PROPS,
         tree_format: { type: "string", enum: TREE_FORMATS, default: "markdown" },
         timeout_ms: { type: "integer", minimum: 100, maximum: 120000 },
       },
@@ -494,13 +493,7 @@ export default [
         since: input.since,
         max_elements: input.max_elements,
         max_depth: input.max_depth,
-        ...(includeScreenshot
-          ? {
-              max_image_dimension: input.max_image_dimension ?? DEFAULT_IMAGE_DIMENSION,
-              screenshot_format: input.screenshot_format ?? DEFAULT_SCREENSHOT_FORMAT,
-              screenshot_quality: input.screenshot_quality,
-            }
-          : {}),
+        ...(includeScreenshot ? screenshotDefaults(input) : {}),
         tree_format: input.tree_format,
         timeout_ms: input.timeout_ms,
       });
@@ -581,29 +574,26 @@ export default [
       { input: { pid: 1234, window_id: 5678, x: 320, y: 240, button: "left", count: 1, session: "bg" }, about: "Background pixel click" },
     ],
     async run(input, host) {
-      const target = buildWindowTarget(input);
       const point = optionalPoint(input);
       const hasToken = typeof input.element_token === "string" && input.element_token.length > 0;
       if (!hasToken && point.x === undefined) {
         throw new Error('click requires either "element_token" or numeric "x" and "y" window coordinates.');
       }
-      const { text, structured } = await callDriverTool(host, "click", {
-        target,
-        delivery_mode: BG,
-        element_token: hasToken ? input.element_token : undefined,
-        ...point,
-        button: input.button ?? "left",
-        count: input.count ?? 1,
-        action: input.action,
-        from_zoom: input.from_zoom,
-        capture_id: input.capture_id,
-        post_action_wait: input.post_action_wait ?? "none",
-        session: normalizeSession(input.session),
-      });
-      return {
-        text: text || `Background clicked ${hasToken ? input.element_token : `(${point.x}, ${point.y})`} in window ${target.window_id}.`,
-        data: structured ?? { target, delivery_mode: BG },
-      };
+      return runWindowAction(
+        host,
+        "click",
+        input,
+        {
+          element_token: hasToken ? input.element_token : undefined,
+          ...point,
+          button: input.button ?? "left",
+          count: input.count ?? 1,
+          action: input.action,
+          from_zoom: input.from_zoom,
+          capture_id: input.capture_id,
+        },
+        (target) => `Background clicked ${hasToken ? input.element_token : `(${point.x}, ${point.y})`} in window ${target.window_id}.`,
+      );
     },
   },
 
@@ -633,25 +623,22 @@ export default [
       { input: { pid: 1234, window_id: 5678, from_x: 120, from_y: 160, to_x: 380, to_y: 260, duration_ms: 400, session: "bg" }, about: "Background drag" },
     ],
     async run(input, host) {
-      const target = buildWindowTarget(input);
-      const { text, structured } = await callDriverTool(host, "drag", {
-        target,
-        delivery_mode: BG,
-        from_x: input.from_x,
-        from_y: input.from_y,
-        to_x: input.to_x,
-        to_y: input.to_y,
-        button: input.button ?? "left",
-        steps: input.steps,
-        duration_ms: input.duration_ms,
-        from_zoom: input.from_zoom,
-        post_action_wait: input.post_action_wait ?? "none",
-        session: normalizeSession(input.session),
-      });
-      return {
-        text: text || `Background dragged (${input.from_x}, ${input.from_y}) -> (${input.to_x}, ${input.to_y}) in window ${target.window_id}.`,
-        data: structured ?? { target, delivery_mode: BG },
-      };
+      return runWindowAction(
+        host,
+        "drag",
+        input,
+        {
+          from_x: input.from_x,
+          from_y: input.from_y,
+          to_x: input.to_x,
+          to_y: input.to_y,
+          button: input.button ?? "left",
+          steps: input.steps,
+          duration_ms: input.duration_ms,
+          from_zoom: input.from_zoom,
+        },
+        (target) => `Background dragged (${input.from_x}, ${input.from_y}) -> (${input.to_x}, ${input.to_y}) in window ${target.window_id}.`,
+      );
     },
   },
 
@@ -678,22 +665,15 @@ export default [
       { input: { pid: 1234, window_id: 5678, x: 400, y: 300, direction: "down", amount: 5, session: "bg" }, about: "Background scroll down" },
     ],
     async run(input, host) {
-      const target = buildWindowTarget(input);
-      const { text, structured } = await callDriverTool(host, "scroll", {
-        target,
-        delivery_mode: BG,
-        x: input.x,
-        y: input.y,
-        direction: input.direction,
-        amount: input.amount ?? 3,
-        by: input.by ?? "line",
-        post_action_wait: input.post_action_wait ?? "none",
-        session: normalizeSession(input.session),
-      });
-      return {
-        text: text || `Background scrolled ${input.direction} (${input.amount ?? 3} ${input.by ?? "line"}) in window ${target.window_id}.`,
-        data: structured ?? { target, delivery_mode: BG },
-      };
+      const amount = input.amount ?? 3;
+      const by = input.by ?? "line";
+      return runWindowAction(
+        host,
+        "scroll",
+        input,
+        { x: input.x, y: input.y, direction: input.direction, amount, by },
+        (target) => `Background scrolled ${input.direction} (${amount} ${by}) in window ${target.window_id}.`,
+      );
     },
   },
 
@@ -717,18 +697,13 @@ export default [
     },
     examples: [{ input: { pid: 1234, window_id: 5678, text: "PlayerOne", session: "bg" }, about: "Type text in background" }],
     async run(input, host) {
-      const target = buildWindowTarget(input);
-      const { text, structured } = await callDriverTool(host, "type_text", {
-        target,
-        delivery_mode: BG,
-        text: input.text,
-        element_token: input.element_token,
-        ...optionalPoint(input),
-        delay_ms: input.delay_ms,
-        post_action_wait: input.post_action_wait ?? "none",
-        session: normalizeSession(input.session),
-      });
-      return { text: text || `Typed text in background window ${target.window_id}.`, data: structured ?? { target, delivery_mode: BG } };
+      return runWindowAction(
+        host,
+        "type_text",
+        input,
+        { text: input.text, element_token: input.element_token, ...optionalPoint(input), delay_ms: input.delay_ms },
+        (target) => `Typed text in background window ${target.window_id}.`,
+      );
     },
   },
 
@@ -782,19 +757,14 @@ export default [
     },
     examples: [{ input: { pid: 1234, window_id: 5678, key: "space", session: "bg" }, about: "Press Space in background" }],
     async run(input, host) {
-      const target = buildWindowTarget(input);
       if (input.modifiers?.length) assertNonDisruptiveHotkey([...input.modifiers, input.key]);
-      const { text, structured } = await callDriverTool(host, "press_key", {
-        target,
-        delivery_mode: BG,
-        key: input.key,
-        modifiers: input.modifiers,
-        element_token: input.element_token,
-        ...optionalPoint(input),
-        post_action_wait: input.post_action_wait ?? "none",
-        session: normalizeSession(input.session),
-      });
-      return { text: text || `Pressed "${input.key}" in background window ${target.window_id}.`, data: structured ?? { target, delivery_mode: BG } };
+      return runWindowAction(
+        host,
+        "press_key",
+        input,
+        { key: input.key, modifiers: input.modifiers, element_token: input.element_token, ...optionalPoint(input) },
+        (target) => `Pressed "${input.key}" in background window ${target.window_id}.`,
+      );
     },
   },
 
@@ -817,21 +787,15 @@ export default [
     },
     examples: [{ input: { pid: 1234, window_id: 5678, keys: ["cmd", "a"], session: "bg" }, about: "Send Cmd+A in background" }],
     async run(input, host) {
-      const target = buildWindowTarget(input);
       assertNonDisruptiveHotkey(input.keys);
-      const { text, structured } = await callDriverTool(host, "hotkey", {
-        target,
-        delivery_mode: BG,
-        keys: input.keys,
-        element_token: input.element_token,
-        ...optionalPoint(input),
-        post_action_wait: input.post_action_wait ?? "none",
-        session: normalizeSession(input.session),
-      });
-      return {
-        text: text || `Sent hotkey [${input.keys.join("+")}] to background window ${target.window_id}.`,
-        data: structured ?? { target, delivery_mode: BG, keys: input.keys },
-      };
+      return runWindowAction(
+        host,
+        "hotkey",
+        input,
+        { keys: input.keys, element_token: input.element_token, ...optionalPoint(input) },
+        (target) => `Sent hotkey [${input.keys.join("+")}] to background window ${target.window_id}.`,
+        { keys: input.keys },
+      );
     },
   },
 
@@ -848,7 +812,7 @@ export default [
       properties: {
         ...WINDOW_PROPS,
         session: SESSION_PROP,
-        delay_ms: { type: "integer", minimum: 0, maximum: 5000, default: 0 },
+        delay_ms: { type: "integer", minimum: 0, maximum: 2000, default: 0 },
         observe: {
           type: "object",
           properties: {
@@ -857,9 +821,7 @@ export default [
             query: { type: "string" },
             since: { type: "string" },
             max_elements: { type: "integer", minimum: 1, maximum: 2000 },
-            max_image_dimension: { type: "integer", minimum: 0, default: DEFAULT_IMAGE_DIMENSION, description: `Matches observe default (${DEFAULT_IMAGE_DIMENSION}) so coordinates never drift` },
-            screenshot_format: { type: "string", enum: SCREENSHOT_FORMATS, default: DEFAULT_SCREENSHOT_FORMAT },
-            screenshot_quality: { type: "integer", minimum: 1, maximum: 95 },
+            ...SCREENSHOT_CAPTURE_PROPS,
           },
         },
         steps: {
@@ -899,15 +861,7 @@ export default [
       const { pid, window_id } = buildWindowTarget(input);
       const steps = sanitizeBatchSteps(input.steps);
       const observe = input.observe
-        ? {
-            ...input.observe,
-            ...(input.observe.include_screenshot
-              ? {
-                  max_image_dimension: input.observe.max_image_dimension ?? DEFAULT_IMAGE_DIMENSION,
-                  screenshot_format: input.observe.screenshot_format ?? DEFAULT_SCREENSHOT_FORMAT,
-                }
-              : {}),
-          }
+        ? { ...input.observe, ...(input.observe.include_screenshot ? screenshotDefaults(input.observe) : {}) }
         : undefined;
       const parsed = await callDriverTool(host, "run_steps", {
         pid,
