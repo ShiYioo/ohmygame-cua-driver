@@ -128,7 +128,7 @@ test("manifest, skill, panel, and agent vs panel-only entry split conform to OhM
     "verify",
     "session",
   ]);
-  assert.deepEqual(uiOnlyEntries, ["cursor_state", "cursor_configure"]);
+  assert.deepEqual(uiOnlyEntries, ["cursor_visible"]);
 
   // Agent-visible `session` must stay minimal (no cursor decoration params).
   assert.deepEqual(Object.keys(entryByName("session").input.properties).sort(), ["action", "session"]);
@@ -310,7 +310,6 @@ test("pure-Node untar, unzip, SHA-256 verification, and auto-prepare work cleanl
     );
     assert.ok(existsSync(path.join(macDest, "CuaDriver.app/Contents/MacOS/cua-driver")));
     assert.ok(!existsSync(path.join(macDest, "cua-driver")), "duplicate bare binary should be skipped on macOS");
-    assert.ok(existsSync(path.join(macDest, "version.json")));
 
     // 2. Verify zip unpack (Windows DEFLATE)
     const zip = makeZip([{ name: "cua-driver.exe", content: "MZ-fake-pe" }]);
@@ -345,13 +344,8 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     const started = await entryByName("session").run({ action: "start", session: "bg-run" }, host);
     assert.equal(started.data.session, "bg-run");
 
-    const cfg = await entryByName("cursor_configure").run(
-      { session: "bg-run", enabled: true, show_session_label: false, style: "magnetic", effects: { ripple: "on" }, theme_id: "cua.default" },
-      host,
-    );
-    assert.equal(cfg.data.theme.theme_id, "cua.default");
-    const cState = await entryByName("cursor_state").run({ session: "bg-run" }, host);
-    assert.equal(cState.data.badge.show_session_label, false);
+    const vis = await entryByName("cursor_visible").run({ session: "bg-run", enabled: false }, host);
+    assert.equal(vis.data.enabled, false);
 
     // observe & zoom save via host.save and return project-relative screenshotFile (no base64 bloat)
     const obs = await entryByName("observe").run({ pid, window_id, session: "bg-run", query: "Start" }, host);

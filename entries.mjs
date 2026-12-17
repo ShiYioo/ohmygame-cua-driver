@@ -6,11 +6,11 @@
 //   -> Background Act (click / drag / scroll / type / set_value / key / hotkey)
 //   -> Batch & Verify (batch / verify) -> Session cleanup (session)
 //
-// Human-facing floating Agent Cursor preferences (`cursor_state`,
-// `cursor_configure`) are marked `agents: false` so they power the OhMyGame
-// panel without adding cosmetic noise to the agent's MCP tool list.
+// Human-facing floating Agent Cursor toggle (`cursor_visible`) is marked
+// `agents: false` so it powers the OhMyGame panel without adding noise to the
+// agent's MCP tool list.
 
-import { CUA_VERSION, isManagedExecutable, managedVersion, prepareRuntime, resolveMcpServer } from "./runtime.mjs";
+import { CUA_VERSION, isManagedExecutable, prepareRuntime, resolveMcpServer } from "./runtime.mjs";
 
 export const ALLOWED_MCP_TOOLS = Object.freeze([
   "list_windows",
@@ -27,11 +27,7 @@ export const ALLOWED_MCP_TOOLS = Object.freeze([
   "verify_state",
   "start_session",
   "end_session",
-  "get_agent_cursor_state",
   "set_agent_cursor_enabled",
-  "set_agent_cursor_motion",
-  "set_agent_cursor_theme",
-  "set_agent_cursor_badge",
 ]);
 
 export const ALLOWED_BATCH_STEP_TOOLS = Object.freeze([
@@ -55,10 +51,6 @@ const CLICK_ACTIONS = ["press", "show_menu", "pick", "confirm", "cancel", "open"
 const SCROLL_DIRECTIONS = ["up", "down", "left", "right"];
 const SCROLL_UNITS = ["line", "page"];
 const TREE_FORMATS = ["markdown", "elements", "both"];
-const CURSOR_STYLES = ["signature_arc", "spring_settle", "magnetic", "comet_swoop", "adaptive", "classic"];
-const CURSOR_TIMINGS = ["steady", "relaxed", "calm", "native", "fitts", "deliberate", "fixed"];
-const EFFECT_MODES = ["on", "off", "default"];
-const REDUCED_MOTION_MODES = ["auto", "on", "off"];
 
 const AUTO_PREPARE_HINT =
   `Cua Driver ${CUA_VERSION} hasn't been downloaded yet. It downloads automatically on first use, ` +
@@ -271,7 +263,7 @@ export default [
       }
 
       const managed = isManagedExecutable(host, executable);
-      let version = (managed ? await managedVersion(host) : undefined) ?? "";
+      let version = managed ? CUA_VERSION : "";
       let daemon = "";
       let checkOnly = false;
       try {
@@ -920,81 +912,30 @@ export default [
     },
   },
 
-  // ── 6. Panel-Only Floating Agent Cursor Preferences (`agents: false`) ──────
+  // ── 6. Panel-Only Floating Agent Cursor Toggle (`agents: false`) ───────────
 
   {
-    name: "cursor_state",
-    command: ["cursor", "state"],
-    summary: "Inspect a session's floating Agent Cursor overlay state (for the panel UI)",
-    risk: "read",
-    scope: "global",
-    agents: false,
-    positional: ["session"],
-    input: { type: "object", required: ["session"], properties: { session: SESSION_PROP } },
-    async run(input, host) {
-      const session = normalizeSession(input.session);
-      if (!session) throw new Error("A non-empty session label is required.");
-      const { text, structured } = await callDriverTool(host, "get_agent_cursor_state", { session });
-      return { text: text || `Read cursor state for "${session}".`, data: structured ?? { session, text } };
-    },
-  },
-
-  {
-    name: "cursor_configure",
-    command: ["cursor", "configure"],
-    summary: "Configure the floating Agent Cursor overlay visibility, motion, theme, and badge (for the panel UI)",
+    name: "cursor_visible",
+    command: ["cursor", "visible"],
+    summary: "Show or hide the floating AI Agent Cursor overlay (for the panel UI)",
     risk: "write",
     scope: "global",
     agents: false,
     positional: ["session"],
     input: {
       type: "object",
-      required: ["session"],
+      required: ["session", "enabled"],
       properties: {
         session: SESSION_PROP,
         enabled: { type: "boolean" },
-        show_session_label: { type: "boolean" },
-        style: { type: "string", enum: CURSOR_STYLES },
-        timing: { type: "string", enum: CURSOR_TIMINGS },
-        idle_hide_ms: { type: "number", minimum: 0, maximum: 60000 },
-        effects: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            trail: { type: "string", enum: EFFECT_MODES },
-            glow: { type: "string", enum: EFFECT_MODES },
-            magnet: { type: "string", enum: EFFECT_MODES },
-            ripple: { type: "string", enum: EFFECT_MODES },
-            squish: { type: "string", enum: EFFECT_MODES },
-          },
-        },
-        theme_id: { type: "string", minLength: 1, maxLength: 200 },
-        reduced_motion: { type: "string", enum: REDUCED_MOTION_MODES },
       },
     },
     async run(input, host) {
       const session = normalizeSession(input.session);
       if (!session) throw new Error("A non-empty session label is required.");
-
-      const motion = Object.fromEntries(
-        ["style", "timing", "idle_hide_ms", "effects"].flatMap((key) => (input[key] !== undefined ? [[key, input[key]]] : [])),
-      );
-      const calls = [
-        typeof input.enabled === "boolean" && ["set_agent_cursor_enabled", { session, enabled: input.enabled }],
-        typeof input.show_session_label === "boolean" && ["set_agent_cursor_badge", { session, show_session_label: input.show_session_label }],
-        Object.keys(motion).length > 0 && ["set_agent_cursor_motion", { session, ...motion }],
-        input.theme_id?.trim() && ["set_agent_cursor_theme", { session, theme_id: input.theme_id.trim(), reduced_motion: input.reduced_motion ?? "auto" }],
-      ].filter(Boolean);
-
-      if (calls.length === 0) {
-        throw new Error("Specify at least one setting (enabled, show_session_label, style, timing, idle_hide_ms, effects, or theme_id).");
-      }
-
-      let latest;
-      for (const [tool, args] of calls) {
-        latest = (await callDriverTool(host, tool, args)).structured;
-      }
-      return { text: `Updated agent cursor for "${session}".`, data: latest ?? { session } };
+      const enabled = Boolean(input.enabled);
+      const { structured } = await callDriverTool(host, "set_agent_cursor_enabled", { session, enabled });
+      return { text: `AI floating cursor ${enabled ? "shown" : "hidden"}.`, data: structured ?? { session, enabled } };
     },
   },
 ];

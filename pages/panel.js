@@ -123,23 +123,31 @@ async function run(btnId, fn) {
   }
 }
 
+function clearPreview() {
+  $("preview-img").hidden = true;
+  $("preview-img").removeAttribute("file");
+  $("preview-empty").hidden = false;
+}
+
+async function loadReadyState() {
+  const res = await omg.call("cua_driver_status");
+  state.ready = Boolean(res?.data?.found);
+  $("status-badge").setAttribute("tone", state.ready ? "good" : "info");
+  $("status-badge").textContent = state.ready ? t.ready : t.needsSetup;
+  $("setup-view").hidden = state.ready;
+  $("ready-view").hidden = !state.ready;
+
+  if (state.ready) {
+    const wins = await omg.call("cua_driver_windows", { on_screen_only: true });
+    state.windows = normalizeWindows(wins?.data);
+    renderWindows();
+  }
+}
+
 async function refresh() {
   $("status-badge").setAttribute("tone", "neutral");
   $("status-badge").textContent = t.checking;
-  await run("btn-refresh", async () => {
-    const res = await omg.call("cua_driver_status");
-    state.ready = Boolean(res?.data?.found);
-    $("status-badge").setAttribute("tone", state.ready ? "good" : "info");
-    $("status-badge").textContent = state.ready ? t.ready : t.needsSetup;
-    $("setup-view").hidden = state.ready;
-    $("ready-view").hidden = !state.ready;
-
-    if (state.ready) {
-      const wins = await omg.call("cua_driver_windows", { on_screen_only: true });
-      state.windows = normalizeWindows(wins?.data);
-      renderWindows();
-    }
-  });
+  await run("btn-refresh", loadReadyState);
 }
 
 function wireEvents() {
@@ -161,13 +169,14 @@ function wireEvents() {
         progress.hidden = true;
         note.textContent = "";
       }
-      await refresh();
+      await loadReadyState();
     }),
   );
 
   $("sel-window").addEventListener("change", () => {
     const val = $("sel-window").value;
     state.selected = state.windows.find((w) => `${w.pid}:${w.window_id}` === val) ?? null;
+    clearPreview();
     publishState();
   });
 
@@ -192,7 +201,7 @@ function wireEvents() {
 
   $("sw-cursor").addEventListener("change", () =>
     void run(null, async () => {
-      await omg.call("cua_driver_cursor_configure", {
+      await omg.call("cua_driver_cursor_visible", {
         session: DEFAULT_SESSION,
         enabled: Boolean($("sw-cursor").checked),
       });

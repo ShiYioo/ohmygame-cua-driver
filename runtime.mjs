@@ -7,7 +7,7 @@
 // the plugin-managed CuaDriver.app bundle.
 
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 
@@ -179,11 +179,10 @@ export async function unpackRelease(bytes, asset, destDir) {
   if (written === 0) {
     throw new Error(`Cua Driver archive ${asset.file} contained no expected runtime files.`);
   }
-  await writeFile(path.join(destDir, "version.json"), `${JSON.stringify({ version: CUA_VERSION, file: asset.file }, null, 2)}\n`);
 }
 
 async function downloadWithProgress(host, url) {
-  const response = await host.fetch(url);
+  const response = await host.fetch(url, host.signal ? { signal: host.signal } : undefined);
   if (!response.ok) {
     throw new Error(`Couldn't download Cua Driver ${CUA_VERSION} (HTTP ${response.status}). Check your network or proxy settings and try again.`);
   }
@@ -197,6 +196,7 @@ async function downloadWithProgress(host, url) {
   let received = 0;
   let lastPercent = -1;
   while (true) {
+    host.signal?.throwIfAborted?.();
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(Buffer.from(value));
@@ -247,16 +247,6 @@ export function isManagedExecutable(host, executable) {
   const resolvedData = path.resolve(host.data);
   const resolvedExe = path.resolve(executable);
   return resolvedExe.startsWith(`${resolvedData}${path.sep}`);
-}
-
-export async function managedVersion(host) {
-  if (!host.data) return undefined;
-  try {
-    const info = JSON.parse(await readFile(path.join(host.data, "runtime", "version.json"), "utf8"));
-    return typeof info?.version === "string" ? info.version : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /**
