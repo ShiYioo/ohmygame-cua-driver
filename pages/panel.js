@@ -8,8 +8,12 @@ const I18N = {
     refresh: "Refresh",
     checking: "Checking…",
     ready: "Ready",
-    missing: "Not installed",
+    needsSetup: "Needs one-time setup",
     policy: "Background-only",
+    setupHeading: "One-Click Setup",
+    setupDesc: "Downloads the official Cua Driver runtime into this plugin's folder (SHA-256 verified, no global install). Also runs automatically on first agent use.",
+    prepareBtn: "Prepare Cua Driver",
+    preparing: "Downloading…",
     secTarget: "Target Window",
     windowLabel: "Window (pid / window_id)",
     noWindows: "No windows loaded yet",
@@ -48,8 +52,12 @@ const I18N = {
     refresh: "刷新",
     checking: "检查中…",
     ready: "已就绪",
-    missing: "未安装",
+    needsSetup: "需首次自动准备",
     policy: "仅后台不打扰",
+    setupHeading: "一键开箱准备",
+    setupDesc: "自动下载官方 Cua Driver 运行时到本插件私有目录（校验 SHA-256，不污染系统路径）。Agent 首次调用时也会自动完成。",
+    prepareBtn: "一键准备 Cua Driver",
+    preparing: "正在下载准备…",
     secTarget: "目标窗口",
     windowLabel: "目标窗口（pid / window_id）",
     noWindows: "尚未获取窗口列表",
@@ -92,7 +100,7 @@ const state = { found: false, version: "", windows: [], selected: null, lastSnap
 
 function applyI18n() {
   for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t[el.dataset.i18n] ?? "";
-  for (const attr of ["heading", "label", "empty"]) {
+  for (const attr of ["heading", "description", "label", "empty"]) {
     for (const el of document.querySelectorAll(`[data-i18n-${attr}]`)) {
       el.setAttribute(attr, t[el.getAttribute(`data-i18n-${attr}`)] ?? "");
     }
@@ -194,6 +202,12 @@ async function loadWindows() {
   appendLog(`Found ${state.windows.length} window(s).`);
 }
 
+function syncSetupVisibility() {
+  $("setup-card").hidden = state.found;
+  $("workspace-area").hidden = !state.found;
+  $("btn-capture").disabled = !state.found;
+}
+
 async function refreshAll() {
   $("driver-badge").setAttribute("tone", "neutral");
   $("driver-badge").textContent = t.checking;
@@ -202,14 +216,12 @@ async function refreshAll() {
     const data = res?.data ?? {};
     state.found = Boolean(data.found);
     state.version = data.version || "";
-    $("driver-badge").setAttribute("tone", state.found ? "good" : "warning");
-    $("driver-badge").textContent = state.found ? t.ready : t.missing;
+    $("driver-badge").setAttribute("tone", state.found ? "good" : "info");
+    $("driver-badge").textContent = state.found ? t.ready : t.needsSetup;
     $("driver-meta").textContent = state.found ? state.version || data.executable || "" : "";
+    syncSetupVisibility();
     if (state.found) await loadWindows();
-    else {
-      renderWindowOptions();
-      showError(res.text || "");
-    }
+    else renderWindowOptions();
   });
 }
 
@@ -243,6 +255,26 @@ function wireEvents() {
   });
 
   $("btn-refresh").addEventListener("click", () => void refreshAll());
+  $("btn-prepare").addEventListener("click", () =>
+    void runAction("btn-prepare", async () => {
+      const progress = $("setup-progress");
+      const note = $("setup-status");
+      progress.hidden = false;
+      progress.setAttribute("value", "5");
+      note.textContent = t.preparing;
+      try {
+        const res = await omg.call("cua_driver_prepare", {}, ({ message, fraction }) => {
+          if (message) note.textContent = message;
+          if (typeof fraction === "number") progress.setAttribute("value", String(Math.round(fraction * 100)));
+        });
+        appendLog(res.text || "Cua Driver ready.");
+      } finally {
+        progress.hidden = true;
+        note.textContent = "";
+      }
+      await refreshAll();
+    }),
+  );
   $("btn-windows").addEventListener("click", () => void runAction("btn-windows", loadWindows));
 
   for (const [id, action] of [["btn-start", "start"], ["btn-end", "end"]]) {

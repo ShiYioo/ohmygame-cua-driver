@@ -10,6 +10,8 @@
 // `cursor_configure`) are marked `agents: false` so they power the OhMyGame
 // panel without adding cosmetic noise to the agent's MCP tool list.
 
+import { CUA_VERSION, isManagedExecutable, managedVersion, prepareRuntime, resolveMcpServer } from "./runtime.mjs";
+
 export const ALLOWED_MCP_TOOLS = Object.freeze([
   "list_windows",
   "get_window_state",
@@ -58,12 +60,10 @@ const CURSOR_TIMINGS = ["steady", "relaxed", "calm", "native", "fitts", "deliber
 const EFFECT_MODES = ["on", "off", "default"];
 const REDUCED_MOTION_MODES = ["auto", "on", "off"];
 
-const INSTALL_HINT =
-  "Cua Driver isn't installed on this computer. Install it from https://cua.ai/docs/cua-driver — " +
-  "macOS/Linux: /bin/bash -c \"$(curl -fsSL https://cua.ai/driver/install.sh)\"; " +
-  "Windows (PowerShell): irm https://cua.ai/driver/install.ps1 | iex";
+const AUTO_PREPARE_HINT =
+  `Cua Driver ${CUA_VERSION} hasn't been downloaded yet. It downloads automatically on first use, ` +
+  `or click "Prepare" in the Background Agent panel (CLI: omg cua-driver prepare).`;
 
-const MCP_SERVER = Object.freeze({ program: "cua-driver", args: ["mcp"], timeoutMs: 60_000 });
 const MEDIA_REL_PREFIX = ".ohmygame/media/plugins/cua-driver";
 
 const MODIFIER_ALIASES = {
@@ -217,14 +217,15 @@ export function parseMcpResult(toolName, result) {
   return { text, structured, images };
 }
 
-/** Invokes an allowlisted non-intrusive tool on `cua-driver mcp` via `host.mcp`. */
+/** Invokes an allowlisted non-intrusive tool on `cua-driver mcp` via `host.mcp`, auto-preparing the runtime if needed. */
 export async function callDriverTool(host, toolName, args = {}) {
   if (!ALLOWED_TOOL_SET.has(toolName)) {
     throw new Error(`Tool "${toolName}" is blocked: only non-intrusive background tools are allowed.`);
   }
   assertBackgroundArgs(args, toolName);
+  const server = await resolveMcpServer(host);
   const cleanArgs = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
-  const raw = await host.mcp(MCP_SERVER, "tools/call", { name: toolName, arguments: cleanArgs });
+  const raw = await host.mcp(server, "tools/call", { name: toolName, arguments: cleanArgs });
   return parseMcpResult(toolName, raw);
 }
 
@@ -255,23 +256,34 @@ export default [
 
   {
     name: "status",
-    summary: "Check Cua Driver installation, daemon status, and non-intrusive background guardrails",
+    summary: "Check Cua Driver runtime readiness, version, daemon status, and non-intrusive background guardrails",
     risk: "read",
     scope: "global",
     input: { type: "object", properties: {} },
-    examples: [{ input: {}, about: "Check whether cua-driver is installed and ready" }],
+    examples: [{ input: {}, about: "Check whether cua-driver is ready or needs first-time auto-prepare" }],
     async run(_input, host) {
       const executable = await host.which("cua-driver");
-      if (!executable) return { text: INSTALL_HINT, data: { found: false, mode: "background-only" } };
+      if (!executable) {
+        return {
+          text: AUTO_PREPARE_HINT,
+          data: { found: false, ready: false, canAutoPrepare: true, targetVersion: CUA_VERSION, mode: "background-only" },
+        };
+      }
 
-      let version = "";
+      const managed = isManagedExecutable(host, executable);
+      let version = (managed ? await managedVersion(host) : undefined) ?? "";
       let daemon = "";
       let checkOnly = false;
       try {
         const ver = await host.run("cua-driver", ["--version"], { progress: false, timeoutMs: 15_000 });
-        version = (ver.stdout || ver.output || "").trim().split("\n").at(-1) ?? "";
-        const st = await host.run("cua-driver", ["status"], { progress: false, timeoutMs: 15_000 });
-        daemon = (st.stdout || st.output || "").trim();
+        version = (ver.stdout || ver.output || "").trim().split("\n").at(-1) ?? version;
+        if (managed && process.platform === "darwin" && host.process) {
+          const proc = await host.process.get("daemon");
+          daemon = proc?.status === "running" ? `managed daemon running (pid ${proc.pid})` : "managed daemon starts automatically on demand";
+        } else {
+          const st = await host.run("cua-driver", ["status"], { progress: false, timeoutMs: 15_000 });
+          daemon = (st.stdout || st.output || "").trim();
+        }
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         if (/disabled during omg plugin check/i.test(message)) checkOnly = true;
@@ -280,7 +292,7 @@ export default [
 
       return {
         text: [
-          `Cua Driver found: ${executable}`,
+          `Cua Driver ready (${managed ? "plugin-managed" : "system"}): ${executable}`,
           ...(version ? [`Version: ${version}`] : []),
           ...(daemon ? [`Daemon: ${daemon}`] : []),
           ...(checkOnly ? ["(Skipped live daemon probe during omg plugin check.)"] : []),
@@ -288,12 +300,46 @@ export default [
         ].join("\n"),
         data: {
           found: true,
+          ready: true,
+          managed,
           executable,
           mode: "background-only",
           ...(version ? { version } : {}),
           ...(daemon ? { daemon } : {}),
           ...(checkOnly ? { checkOnly: true } : {}),
         },
+      };
+    },
+  },
+
+  {
+    name: "prepare",
+    summary: `Download and verify Cua Driver ${CUA_VERSION} into plugin data so background automation works out of the box`,
+    description:
+      `Downloads the official Cua Driver ${CUA_VERSION} runtime for this OS/architecture into OhMyGame's plugin data folder, verifies its SHA-256 checksum, and starts the managed daemon on macOS. Nothing is installed globally outside OhMyGame. Also runs automatically on first tool use.`,
+    risk: "write",
+    scope: "global",
+    input: {
+      type: "object",
+      properties: {
+        force: { type: "boolean", default: false, description: "Re-download even if cua-driver is already available" },
+      },
+    },
+    examples: [{ input: {}, about: "Download and verify the Cua Driver runtime into plugin data" }],
+    async run(input, host) {
+      const existing = await host.which("cua-driver");
+      if (existing && !input.force) {
+        const managed = isManagedExecutable(host, existing);
+        return {
+          text: `Cua Driver is already ready (${managed ? "plugin-managed" : "system"}): ${existing}`,
+          data: { ready: true, managed, executable: existing, downloaded: false },
+        };
+      }
+      const result = await prepareRuntime(host);
+      const executable = await host.which("cua-driver");
+      return {
+        text: `Cua Driver ${result.version} downloaded, SHA-256 verified, and ready.`,
+        data: { ready: true, managed: true, downloaded: true, version: result.version, ...(executable ? { executable } : {}) },
       };
     },
   },

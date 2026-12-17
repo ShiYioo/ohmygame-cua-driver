@@ -15,6 +15,7 @@ Use this plugin when you need to observe and operate an already-open application
 
 ## Efficient Closed Loop
 
+0. **Zero-setup runtime**: Cua Driver auto-downloads and verifies itself on the first tool call (or via `omg cua-driver prepare`)—never ask the user to manually `curl` or install it in a terminal.
 1. **Discover**: `omg cua-driver windows` → pick exact `{ pid, window_id }`.
 2. **Observe narrowly**: `omg cua-driver observe --pid <pid> --window-id <id> --session <name> --query "<keywords>"` (keeps the accessibility tree compact and captures a background screenshot without raising the window). On follow-up checks, pass `--since latest`. For tiny UI/game targets, use `omg cua-driver zoom` and click with `--from-zoom`.
 3. **Act in the most reliable background order**:

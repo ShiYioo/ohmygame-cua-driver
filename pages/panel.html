@@ -48,7 +48,19 @@
           <span id="driver-meta" class="mono"></span>
         </div>
 
-        <omg-section data-i18n-heading="secTarget">
+        <omg-card id="setup-card" data-i18n-heading="setupHeading" data-i18n-description="setupDesc" hidden>
+          <omg-stack direction="column" gap="2">
+            <omg-progress id="setup-progress" value="0" max="100" hidden></omg-progress>
+            <omg-stack direction="row" gap="2" align="center">
+              <omg-button id="btn-prepare" variant="primary" data-i18n="prepareBtn"></omg-button>
+              <span id="setup-status" class="hint"></span>
+            </omg-stack>
+          </omg-stack>
+        </omg-card>
+
+        <div id="workspace-area">
+          <omg-stack direction="column" gap="3">
+            <omg-section data-i18n-heading="secTarget">
           <omg-stack direction="column" gap="2">
             <omg-select id="sel-window" value="" data-i18n-label="windowLabel"></omg-select>
             <omg-stack direction="row" gap="2" wrap>
@@ -135,7 +147,9 @@
           </omg-tab>
         </omg-tabs>
 
-        <omg-log id="activity-log" follow data-i18n-empty="emptyLog"></omg-log>
+            <omg-log id="activity-log" follow data-i18n-empty="emptyLog"></omg-log>
+          </omg-stack>
+        </div>
       </omg-stack>
     </omg-panel>
   </body>

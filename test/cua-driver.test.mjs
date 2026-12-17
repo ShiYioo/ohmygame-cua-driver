@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { deflateRawSync, gzipSync } from "node:zlib";
 
 import entries, {
   ALLOWED_MCP_TOOLS,
@@ -14,6 +18,7 @@ import entries, {
   normalizeHotkeySignature,
   sanitizeBatchSteps,
 } from "../entries.mjs";
+import { CUA_VERSION, RELEASE_ASSETS, unpackRelease, untar, unzip } from "../runtime.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE_BIN = path.join(ROOT, "test", "fake-cua-driver.mjs");
@@ -108,6 +113,7 @@ test("manifest, skill, panel, and agent vs panel-only entry split conform to OhM
 
   assert.deepEqual(agentEntries, [
     "status",
+    "prepare",
     "windows",
     "observe",
     "zoom",
@@ -198,6 +204,8 @@ test("status handles missing binary and untrusted omg plugin check mode graceful
 
   const missing = await statusEntry.run({}, { which: async () => null });
   assert.equal(missing.data.found, false);
+  assert.equal(missing.data.canAutoPrepare, true);
+  assert.equal(missing.data.targetVersion, CUA_VERSION);
   assert.equal(missing.data.mode, "background-only");
 
   const untrusted = await statusEntry.run(
@@ -211,6 +219,114 @@ test("status handles missing binary and untrusted omg plugin check mode graceful
   );
   assert.equal(untrusted.data.found, true);
   assert.equal(untrusted.data.checkOnly, true);
+});
+
+/** Helper to build a minimal valid ustar .tar buffer for testing untar/unpackRelease. */
+function makeTar(items) {
+  const blocks = [];
+  for (const { name, content, mode = 0o755 } of items) {
+    const body = Buffer.from(content);
+    const header = Buffer.alloc(512, 0);
+    header.write(name, 0, 100, "utf8");
+    header.write(`${mode.toString(8).padStart(7, "0")}\0`, 100, 8, "utf8");
+    header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124, 12, "utf8");
+    header.write("0", 156, 1, "utf8");
+    header.fill(0x20, 148, 156);
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i];
+    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8, "utf8");
+    blocks.push(header, body);
+    const pad = (512 - (body.length % 512)) % 512;
+    if (pad) blocks.push(Buffer.alloc(pad, 0));
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  return Buffer.concat(blocks);
+}
+
+/** Helper to build a minimal valid DEFLATE .zip buffer for testing unzip/unpackRelease. */
+function makeZip(items) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const { name, content } of items) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const raw = Buffer.from(content);
+    const comp = deflateRawSync(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(comp.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(local, nameBuf, comp);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(comp.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBuf);
+    offset += local.length + nameBuf.length + comp.length;
+  }
+  const cdBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(items.length, 8);
+  eocd.writeUInt16LE(items.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+test("pure-Node untar, unzip, SHA-256 verification, and auto-prepare work cleanly", async () => {
+  // 1. Verify tar.gz unpack (macOS CuaDriver.app filtering + SHA-256 check)
+  const tgz = gzipSync(
+    makeTar([
+      { name: "pkg/CuaDriver.app/Contents/MacOS/cua-driver", content: "#!/bin/sh\necho ok\n", mode: 0o755 },
+      { name: "pkg/cua-driver", content: "duplicate-bare-binary", mode: 0o755 },
+    ]),
+  );
+  const tgzSha = createHash("sha256").update(tgz).digest("hex");
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "cua-unpack-test-"));
+  try {
+    assert.equal(untar(makeTar([{ name: "a.txt", content: "hi" }])).length, 1);
+
+    // Mismatched checksum must reject
+    await assert.rejects(
+      () => unpackRelease(tgz, { file: "test.tar.gz", sha256: "0".repeat(64), format: "tgz" }, path.join(tmpDir, "bad")),
+      /checksum mismatch/,
+    );
+
+    const macDest = path.join(tmpDir, "mac");
+    await unpackRelease(
+      tgz,
+      { file: "test.tar.gz", sha256: tgzSha, format: "tgz", stripPrefix: "pkg/", keepPrefix: "CuaDriver.app/" },
+      macDest,
+    );
+    assert.ok(existsSync(path.join(macDest, "CuaDriver.app/Contents/MacOS/cua-driver")));
+    assert.ok(!existsSync(path.join(macDest, "cua-driver")), "duplicate bare binary should be skipped on macOS");
+    assert.ok(existsSync(path.join(macDest, "version.json")));
+
+    // 2. Verify zip unpack (Windows DEFLATE)
+    const zip = makeZip([{ name: "cua-driver.exe", content: "MZ-fake-pe" }]);
+    const zipSha = createHash("sha256").update(zip).digest("hex");
+    assert.equal(unzip(zip)[0].name, "cua-driver.exe");
+    const winDest = path.join(tmpDir, "win");
+    await unpackRelease(zip, { file: "test.zip", sha256: zipSha, format: "zip" }, winDest);
+    assert.equal(readFileSync(path.join(winDest, "cua-driver.exe"), "utf8"), "MZ-fake-pe");
+
+    // 3. Verify all 6 platform assets have valid 64-hex SHA-256 pins
+    for (const [key, asset] of Object.entries(RELEASE_ASSETS)) {
+      assert.match(asset.sha256, /^[0-9a-f]{64}$/, `Invalid sha256 for ${key}`);
+    }
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("end-to-end autonomous background loop over stdio MCP", async () => {

@@ -4,22 +4,22 @@
     "en": "Cua Driver (Background Agent)",
     "zh-CN": "Cua Driver（后台不打扰 Agent）"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": {
-    "en": "Autonomous, non-intrusive background GUI operation via Cua Driver: observe windows, click/drag/scroll/type/verify in the background without stealing focus or interrupting your work",
-    "zh-CN": "基于 Cua Driver 的后台不打扰自主操作插件：支持窗口发现、后台截图与元素观察、后台键鼠操作、批量执行与状态校验，不抢焦点也不打扰你的操作"
+    "en": "Out-of-the-box non-intrusive background GUI operation via Cua Driver: auto-downloads the runtime and lets AI observe, click, drag, scroll, type, and verify windows without stealing focus",
+    "zh-CN": "开箱即用的 Cua Driver 后台不打扰插件：自动下载官方运行时，支持 AI 后台截图、点击、拖拽、滚轮、键入与状态校验，不抢焦点也不打扰你的操作"
   },
   "about": {
-    "en": "Gives OhMyGame agents a complete, minimal closed loop (Discover -> Observe -> Zoom -> Background Act -> Batch -> Verify) powered by Cua Driver while enforcing strict non-intrusive guardrails: every input action hard-locks delivery_mode='background' on an exact target window (pid + window_id), blocks foreground fallback, desktop takeover, clipboard access, app launching, window moving, and focus-hijacking shortcuts. Includes a project panel for picking target windows, previewing background captures, and configuring the floating Agent Cursor overlay.",
-    "zh-CN": "为 OhMyGame 智能体提供基于 Cua Driver 的精简完整闭环（发现窗口 → 后台观察/截图 → 局部放大 → 后台键鼠与写值 → 批量执行 → 状态校验），并在插件边界强制执行「不打扰」护栏：所有输入强制锁定 delivery_mode='background' 且限定目标窗口，禁止前台抢焦点、禁止整屏接管、禁止读写剪贴板、禁止弹出/移动窗口、拦截抢焦点快捷键。附带项目面板用于查看目标窗口、预览后台截图以及调整悬浮 Agent 光标外观。"
+    "en": "Out-of-the-box background GUI automation for OhMyGame powered by Cua Driver. Automatically downloads and SHA-256-verifies the official Cua Driver runtime into the plugin's private data folder on first use (or reuses an existing system install). Enforces strict non-intrusive guardrails: every input action hard-locks delivery_mode='background' on an exact target window (pid + window_id), blocking foreground focus steal, desktop takeover, clipboard access, and disruptive shortcuts.",
+    "zh-CN": "开箱即用的 OhMyGame 后台操作插件：首次使用时自动下载并校验官方 Cua Driver 运行时到插件私有目录（若本机已安装则直接复用），无需手动命令行安装。提供完整的后台自主闭环（发现窗口 → 后台观察/截图 → 局部放大 → 后台键鼠与写值 → 批量执行 → 状态校验），并强制锁定 delivery_mode='background'，绝不抢焦点、不动你的真实鼠标、不碰剪贴板。"
   },
   "homepage": "https://cua.ai/docs/cua-driver",
   "icon": "assets/icon.svg",
   "categories": ["testing", "integration"],
   "try": [
     {
-      "en": "Find my open game window, observe it in the background, and playtest the Start button without stealing my focus.",
-      "zh-CN": "找到我打开的游戏窗口，在后台截图观察并测试点击开始按钮，全程不要抢我焦点。"
+      "en": "Find my open game window, observe it in the background, and click its Start button without stealing my focus.",
+      "zh-CN": "找到我打开的游戏窗口，在后台截图观察并点击开始按钮，全程不要抢我焦点。"
     },
     {
       "en": "Fill the player name and press Return in the background window as one batch, then verify the next screen appeared.",
@@ -29,8 +29,8 @@
   "programs": {
     "cua-driver": {
       "about": {
-        "en": "Cua Driver CLI and MCP runtime (macOS/Linux: curl -fsSL https://cua.ai/driver/install.sh | bash; Windows: irm https://cua.ai/driver/install.ps1 | iex)",
-        "zh-CN": "Cua Driver 命令行与 MCP 运行时（macOS/Linux：curl -fsSL https://cua.ai/driver/install.sh | bash；Windows：irm https://cua.ai/driver/install.ps1 | iex）"
+        "en": "Cua Driver runtime (auto-downloaded into plugin data on first use, or reused from a system install)",
+        "zh-CN": "Cua Driver 运行时（首次使用自动下载到插件目录，或直接复用系统已有安装）"
       },
       "find": [
         "cua-driver",
@@ -41,7 +41,10 @@
         "/opt/homebrew/bin/cua-driver",
         "/usr/local/bin/cua-driver",
         "~/AppData/Local/Programs/Cua/cua-driver/bin/cua-driver.exe",
-        "~/.cua-driver/packages/current/cua-driver.exe"
+        "~/.cua-driver/packages/current/cua-driver.exe",
+        "@data/runtime/CuaDriver.app/Contents/MacOS/cua-driver",
+        "@data/runtime/cua-driver",
+        "@data/runtime/cua-driver.exe"
       ]
     }
   },

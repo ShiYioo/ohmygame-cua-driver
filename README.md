@@ -33,34 +33,22 @@
 - **剪贴板读写**（`clipboard_read` / `clipboard_write`）：避免覆盖或窥探用户正在使用的剪贴板内容。
 - **任意脚本与浏览器配置接管**（`run_script`、`browser_*`、`recording`、`history_*`、`parse_visual_regions`）：`batch` 已在严格护栏下覆盖多步执行；OhMyGame 自身已内置网页试玩能力。
 
-## 前置依赖：安装 Cua Driver
+## 开箱即用（无需手动安装 Cua Driver）
 
-```bash
-# macOS / Linux
-/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"
+安装本插件后**无需任何命令行前置操作**：
+- 在 OhMyGame 右侧 **后台 Agent** 面板点 **「一键准备 Cua Driver」**，或直接让对话 Agent 调用任意命令（首次使用时自动触发）。
+- 插件会通过 OhMyGame 的网络代理自动下载对应平台（macOS arm64/x64、Linux x64/arm64、Windows x64/arm64）的官方 Cua Driver `0.76.7` 运行时到插件私有目录，严格校验 SHA-256 哈希，并在 macOS 上自动托管后台守护进程（不污染 `/Applications` 或系统 `PATH`）。
+- 如果你本机此前已自行安装过 `cua-driver`，插件会自动直接复用，不会重复下载。
+- macOS 首次使用时按系统弹窗授予辅助功能（Accessibility）和录屏（Screen Recording）权限即可。
 
-# Windows (PowerShell)
-irm https://cua.ai/driver/install.ps1 | iex
-```
+## 在 OhMyGame 中安装
 
-macOS 上按提示授予 `CuaDriver.app` 辅助功能（Accessibility）和录屏（Screen Recording）权限（`cua-driver permissions grant`）。若二进制不在默认路径，可用：
-
-```bash
-omg plugin program cua-driver cua-driver /path/to/cua-driver
-```
-
-## 在 OhMyGame 中本地加载
-
-```bash
-# 校验插件契约与 Schema
-omg plugin check .
-
-# 开发模式热重载链接本仓库（不上传官方仓库）
-omg plugin dev . --yes
-
-# 或直接从本地文件夹安装
-omg plugin add . --yes
-```
+- **在线安装**：在 OhMyGame 的 **Plugins › Add plugin** 输入 `ShiYioo/ohmygame-cua-driver`（官方市场索引收录后也可直接在 **Discover** 搜索安装）。
+- **本地开发链接**：
+  ```bash
+  omg plugin check .
+  omg plugin dev . --yes
+  ```
 
 ## 运行本地测试
 
