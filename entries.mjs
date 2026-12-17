@@ -10,7 +10,7 @@
 // `agents: false` so it powers the OhMyGame panel without adding noise to the
 // agent's MCP tool list.
 
-import { CUA_VERSION, isManagedExecutable, prepareRuntime, resolveMcpServer } from "./runtime.mjs";
+import { CUA_VERSION, isManagedExecutable, isManagedOutdated, prepareRuntime, readManagedVersion, resolveMcpServer } from "./runtime.mjs";
 
 export const ALLOWED_MCP_TOOLS = Object.freeze([
   "list_windows",
@@ -263,7 +263,9 @@ export default [
       }
 
       const managed = isManagedExecutable(host, executable);
-      let version = managed ? CUA_VERSION : "";
+      const installedVersion = managed ? await readManagedVersion(host) : undefined;
+      const updateAvailable = managed && installedVersion !== CUA_VERSION;
+      let version = installedVersion ?? "";
       let daemon = "";
       let checkOnly = false;
       try {
@@ -286,6 +288,7 @@ export default [
         text: [
           `Cua Driver ready (${managed ? "plugin-managed" : "system"}): ${executable}`,
           ...(version ? [`Version: ${version}`] : []),
+          ...(updateAvailable ? [`Update available: ${CUA_VERSION} (syncs automatically on next use or via omg cua-driver prepare).`] : []),
           ...(daemon ? [`Daemon: ${daemon}`] : []),
           ...(checkOnly ? ["(Skipped live daemon probe during omg plugin check.)"] : []),
           "Policy: non-intrusive background-only (foreground focus steal, desktop takeover, clipboard, and disruptive hotkeys blocked).",
@@ -294,6 +297,8 @@ export default [
           found: true,
           ready: true,
           managed,
+          updateAvailable,
+          targetVersion: CUA_VERSION,
           executable,
           mode: "background-only",
           ...(version ? { version } : {}),
@@ -306,32 +311,33 @@ export default [
 
   {
     name: "prepare",
-    summary: `Download and verify Cua Driver ${CUA_VERSION} into plugin data so background automation works out of the box`,
+    summary: `Download or sync Cua Driver ${CUA_VERSION} into plugin data so background automation works out of the box`,
     description:
-      `Downloads the official Cua Driver ${CUA_VERSION} runtime for this OS/architecture into OhMyGame's plugin data folder, verifies its SHA-256 checksum, and starts the managed daemon on macOS. Nothing is installed globally outside OhMyGame. Also runs automatically on first tool use.`,
+      `Downloads the pinned official Cua Driver ${CUA_VERSION} runtime for this OS/architecture into OhMyGame's plugin data folder, verifies its SHA-256 checksum, and replaces any older plugin-managed copy. Also runs automatically on first use or after a plugin upgrade.`,
     risk: "write",
     scope: "global",
     input: {
       type: "object",
       properties: {
-        force: { type: "boolean", default: false, description: "Re-download even if cua-driver is already available" },
+        force: { type: "boolean", default: false, description: "Re-download even if cua-driver is already up to date" },
       },
     },
-    examples: [{ input: {}, about: "Download and verify the Cua Driver runtime into plugin data" }],
+    examples: [{ input: {}, about: "Download or sync the pinned Cua Driver runtime into plugin data" }],
     async run(input, host) {
       const existing = await host.which("cua-driver");
-      if (existing && !input.force) {
+      const outdated = existing ? await isManagedOutdated(host, existing) : false;
+      if (existing && !outdated && !input.force) {
         const managed = isManagedExecutable(host, existing);
         return {
-          text: `Cua Driver is already ready (${managed ? "plugin-managed" : "system"}): ${existing}`,
-          data: { ready: true, managed, executable: existing, downloaded: false },
+          text: `Cua Driver is already up to date (${managed ? "plugin-managed" : "system"}): ${existing}`,
+          data: { ready: true, managed, executable: existing, downloaded: false, upgraded: false },
         };
       }
       const result = await prepareRuntime(host);
       const executable = await host.which("cua-driver");
       return {
-        text: `Cua Driver ${result.version} downloaded, SHA-256 verified, and ready.`,
-        data: { ready: true, managed: true, downloaded: true, version: result.version, ...(executable ? { executable } : {}) },
+        text: `Cua Driver ${result.version} ${outdated ? "updated" : "downloaded"}, SHA-256 verified, and ready.`,
+        data: { ready: true, managed: true, downloaded: true, upgraded: outdated, version: result.version, ...(executable ? { executable } : {}) },
       };
     },
   },

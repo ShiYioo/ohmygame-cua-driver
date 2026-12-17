@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
@@ -18,7 +18,7 @@ import entries, {
   normalizeHotkeySignature,
   sanitizeBatchSteps,
 } from "../entries.mjs";
-import { CUA_VERSION, RELEASE_ASSETS, unpackRelease, untar, unzip } from "../runtime.mjs";
+import { CUA_VERSION, isManagedOutdated, RELEASE_ASSETS, unpackRelease, untar, unzip } from "../runtime.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE_BIN = path.join(ROOT, "test", "fake-cua-driver.mjs");
@@ -310,6 +310,35 @@ test("pure-Node untar, unzip, SHA-256 verification, and auto-prepare work cleanl
     );
     assert.ok(existsSync(path.join(macDest, "CuaDriver.app/Contents/MacOS/cua-driver")));
     assert.ok(!existsSync(path.join(macDest, "cua-driver")), "duplicate bare binary should be skipped on macOS");
+    assert.equal(readFileSync(path.join(macDest, "cua-version.txt"), "utf8").trim(), CUA_VERSION);
+
+    // Verify Option B pinned-version outdated detection (managed vs system installs)
+    const managedData = path.join(tmpDir, "managed-data");
+    const managedRuntime = path.join(managedData, "runtime");
+    const managedExe = path.join(managedRuntime, "cua-driver");
+    await mkdir(managedRuntime, { recursive: true });
+    await writeFile(path.join(managedRuntime, "cua-version.txt"), "0.75.0\n");
+    assert.equal(await isManagedOutdated({ data: managedData }, managedExe), true);
+    assert.equal(await isManagedOutdated({ data: managedData }, "/usr/local/bin/cua-driver"), false);
+
+    // Status surfaces updateAvailable=true for outdated managed runtime
+    const outdatedStatus = await entryByName("status").run(
+      {},
+      {
+        data: managedData,
+        which: async () => managedExe,
+        run: async () => ({ exitCode: 0, stdout: "cua-driver 0.75.0\n", stderr: "", output: "cua-driver 0.75.0\n" }),
+      },
+    );
+    assert.equal(outdatedStatus.data.updateAvailable, true);
+    assert.equal(outdatedStatus.data.targetVersion, CUA_VERSION);
+
+    // Once synced to CUA_VERSION, isManagedOutdated is false and prepare skips download
+    await writeFile(path.join(managedRuntime, "cua-version.txt"), `${CUA_VERSION}\n`);
+    assert.equal(await isManagedOutdated({ data: managedData }, managedExe), false);
+    const noopPrepare = await entryByName("prepare").run({}, { data: managedData, which: async () => managedExe });
+    assert.equal(noopPrepare.data.downloaded, false);
+    assert.equal(noopPrepare.data.upgraded, false);
 
     // 2. Verify zip unpack (Windows DEFLATE)
     const zip = makeZip([{ name: "cua-driver.exe", content: "MZ-fake-pe" }]);

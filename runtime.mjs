@@ -7,11 +7,12 @@
 // the plugin-managed CuaDriver.app bundle.
 
 import { createHash } from "node:crypto";
-import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 
 export const CUA_VERSION = "0.76.7";
+const VERSION_FILE = "cua-version.txt";
 const RELEASE_BASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_VERSION}`;
 
 export const RELEASE_ASSETS = Object.freeze({
@@ -179,6 +180,7 @@ export async function unpackRelease(bytes, asset, destDir) {
   if (written === 0) {
     throw new Error(`Cua Driver archive ${asset.file} contained no expected runtime files.`);
   }
+  await writeFile(path.join(destDir, VERSION_FILE), `${CUA_VERSION}\n`);
 }
 
 async function downloadWithProgress(host, url) {
@@ -228,6 +230,7 @@ export function prepareRuntime(host, { platform = process.platform, arch = proce
     const runtimeDir = path.join(host.data, "runtime");
     try {
       await unpackRelease(bytes, asset, staging);
+      await host.process?.stop("daemon").catch(() => {});
       await rm(runtimeDir, { recursive: true, force: true });
       await rename(staging, runtimeDir);
     } catch (cause) {
@@ -249,14 +252,30 @@ export function isManagedExecutable(host, executable) {
   return resolvedExe.startsWith(`${resolvedData}${path.sep}`);
 }
 
+/** Reads the pinned Cua Driver version stored in `host.data/runtime`, if any. */
+export async function readManagedVersion(host) {
+  if (!host.data) return undefined;
+  try {
+    return (await readFile(path.join(host.data, "runtime", VERSION_FILE), "utf8")).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when using the plugin-managed runtime and its version differs from `CUA_VERSION`. */
+export async function isManagedOutdated(host, executable) {
+  if (!isManagedExecutable(host, executable)) return false;
+  return (await readManagedVersion(host)) !== CUA_VERSION;
+}
+
 /**
- * Resolves `cua-driver`, automatically downloading it into `host.data/runtime`
- * if not yet installed on this machine, and ensures the managed macOS daemon is
- * running when using the plugin-bundled `CuaDriver.app`.
+ * Resolves `cua-driver`, automatically downloading or upgrading `host.data/runtime`
+ * whenever the plugin's pinned `CUA_VERSION` is missing or newer, and ensures the
+ * managed macOS daemon is running when using the plugin-bundled `CuaDriver.app`.
  */
 export async function resolveMcpServer(host) {
   let executable = await host.which("cua-driver");
-  if (!executable) {
+  if (!executable || (await isManagedOutdated(host, executable))) {
     await prepareRuntime(host);
     executable = await host.which("cua-driver");
     if (!executable) {

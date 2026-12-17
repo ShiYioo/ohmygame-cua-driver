@@ -6,6 +6,7 @@ const I18N = {
     checking: "Checking…",
     ready: "Ready · Won't interrupt you",
     needsSetup: "One-time setup",
+    updateBtn: "Update runtime",
     refresh: "Refresh",
     setupTitle: "Let AI work in the background",
     setupDesc: "AI can view and operate another window without stealing your mouse or keyboard. Click once to download the runtime.",
@@ -25,6 +26,7 @@ const I18N = {
     checking: "检查中…",
     ready: "已就绪 · 不打扰模式",
     needsSetup: "需首次启用",
+    updateBtn: "更新组件",
     refresh: "刷新",
     setupTitle: "让 AI 在后台帮你操作窗口",
     setupDesc: "AI 操作游戏或软件窗口时，不会抢走你的鼠标和键盘焦点。点击一次即可自动下载并完成准备。",
@@ -134,6 +136,7 @@ async function loadReadyState() {
   state.ready = Boolean(res?.data?.found);
   $("status-badge").setAttribute("tone", state.ready ? "good" : "info");
   $("status-badge").textContent = state.ready ? t.ready : t.needsSetup;
+  $("btn-update").hidden = !res?.data?.updateAvailable;
   $("setup-view").hidden = state.ready;
   $("ready-view").hidden = !state.ready;
 
@@ -152,6 +155,12 @@ async function refresh() {
 
 function wireEvents() {
   $("btn-refresh").addEventListener("click", () => void refresh());
+  $("btn-update").addEventListener("click", () =>
+    void run("btn-update", async () => {
+      await omg.call("cua_driver_prepare", {});
+      await loadReadyState();
+    }),
+  );
 
   $("btn-setup").addEventListener("click", () =>
     void run("btn-setup", async () => {
