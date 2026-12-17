@@ -15,7 +15,10 @@ import entries, {
   assertNonDisruptiveHotkey,
   buildWindowTarget,
   callDriverTool,
+  DEFAULT_IMAGE_DIMENSION,
+  DEFAULT_SCREENSHOT_FORMAT,
   normalizeHotkeySignature,
+  readImageDimensions,
   sanitizeBatchSteps,
 } from "../entries.mjs";
 import { CUA_VERSION, FAST_CURSOR_MOTION, invalidateMcpServer, isManagedOutdated, RELEASE_ASSETS, unpackRelease, untar, unzip } from "../runtime.mjs";
@@ -207,6 +210,29 @@ test("non-intrusive guardrails block foreground, desktop takeover, disallowed to
     () => sanitizeBatchSteps([{ tool: "press_key", args: { key: "tab", modifiers: ["command"] } }]),
     /blocked/,
   );
+  assert.throws(
+    () => sanitizeBatchSteps([{ tool: "move_cursor", args: { x: 10, y: 10, scope: "desktop" } }]),
+    /desktop-wide takeover/,
+  );
+  const sanitized = sanitizeBatchSteps([
+    { tool: "move_cursor", args: { x: 100, y: 200 } },
+    { tool: "click", args: { x: 100, y: 200 } },
+    { tool: "click", args: { x: 100, y: 200, post_action_wait: "default" } },
+  ]);
+  assert.equal(sanitized[0].args.scope, "window");
+  assert.equal(sanitized[0].args.delivery_mode, "background");
+  assert.equal("post_action_wait" in sanitized[0].args, false);
+  assert.equal(sanitized[1].args.post_action_wait, "none");
+  assert.equal(sanitized[2].args.post_action_wait, "default");
+
+  // PNG and JPEG dimension extraction
+  const png1x1 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  assert.deepEqual(readImageDimensions(png1x1), { width: 1, height: 1 });
+  const jpeg1280x720 = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0xd0, 0x05, 0x00, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
+  assert.deepEqual(readImageDimensions(jpeg1280x720), { width: 1280, height: 720 });
 });
 
 test("status handles missing binary and untrusted omg plugin check mode gracefully", async () => {
@@ -393,7 +419,12 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     // observe & zoom save via host.save and return project-relative screenshotFile (no base64 bloat)
     const obs = await entryByName("observe").run({ pid, window_id, session: "bg-run", query: "Start" }, host);
     assert.equal(obs.data.snapshot_id, "s0000002a");
-    assert.match(obs.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/window-1234-5678-\d+\.png$/);
+    assert.equal(obs.data.max_image_dimension, DEFAULT_IMAGE_DIMENSION);
+    assert.equal(obs.data.screenshot_format, DEFAULT_SCREENSHOT_FORMAT);
+    assert.equal(obs.data.screenshotWidth, 1280);
+    assert.equal(obs.data.screenshotHeight, 720);
+    assert.match(obs.text, /Coordinate space: 1280x720 px/);
+    assert.match(obs.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/window-1234-5678-\d+\.jpg$/);
     assert.equal("imageDataUrl" in obs.data, false);
 
     const zoomed = await entryByName("zoom").run({ pid, window_id, session: "bg-run", x1: 10, y1: 10, x2: 120, y2: 80 }, host);
@@ -403,9 +434,11 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     const clickedToken = await entryByName("click").run({ pid, window_id, element_token: "s0000002a:14", session: "bg-run" }, host);
     assert.equal(clickedToken.data.delivery_mode, "background");
     assert.equal(clickedToken.data.element_token, "s0000002a:14");
+    assert.equal(clickedToken.data.post_action_wait, "none");
 
-    const clickedZoom = await entryByName("click").run({ pid, window_id, x: 50, y: 40, from_zoom: true, session: "bg-run" }, host);
+    const clickedZoom = await entryByName("click").run({ pid, window_id, x: 50, y: 40, from_zoom: true, post_action_wait: "default", session: "bg-run" }, host);
     assert.equal(clickedZoom.data.from_zoom, true);
+    assert.equal(clickedZoom.data.post_action_wait, "default");
 
     const dragged = await entryByName("drag").run({ pid, window_id, from_x: 100, from_y: 120, to_x: 340, to_y: 260, session: "bg-run" }, host);
     assert.equal(dragged.data.delivery_mode, "background");
@@ -431,6 +464,7 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
         window_id,
         session: "bg-run",
         steps: [
+          { tool: "move_cursor", args: { x: 300, y: 200 } },
           { tool: "set_value", args: { element_token: "s0000002a:15", value: "Player1" } },
           { tool: "click", args: { element_token: "s0000002a:14" } },
         ],
@@ -440,7 +474,14 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     );
     assert.equal(batched.data.ok, true);
     assert.equal(batched.data.foreground_fallback, false);
-    assert.match(batched.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/batch-1234-5678-\d+\.png$/);
+    assert.equal(batched.data.observe.max_image_dimension, DEFAULT_IMAGE_DIMENSION);
+    assert.equal(batched.data.observe.screenshot_format, DEFAULT_SCREENSHOT_FORMAT);
+    assert.equal(batched.data.steps[0].args.scope, "window");
+    assert.equal("post_action_wait" in batched.data.steps[0].args, false);
+    assert.equal(batched.data.steps[2].args.post_action_wait, "none");
+    assert.equal(batched.data.screenshotWidth, 1280);
+    assert.equal(batched.data.screenshotHeight, 720);
+    assert.match(batched.data.screenshotFile, /^\.ohmygame\/media\/plugins\/cua-driver\/batch-1234-5678-\d+\.jpg$/);
 
     const verified = await entryByName("verify").run(
       {

@@ -23,6 +23,24 @@ if (args[0] !== "mcp") {
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
+// Minimal valid JPEG header carrying SOF0 dimensions 1280x720 for testing JPEG save + dimension parsing
+const TINY_JPEG_BASE64 = Buffer.from([
+  0xff, 0xd8, // SOI
+  0xff, 0xc0, // SOF0
+  0x00, 0x0b, // length = 11
+  0x08, // precision
+  0x02, 0xd0, // height = 720
+  0x05, 0x00, // width = 1280
+  0x01, 0x01, 0x11, 0x00,
+  0xff, 0xd9, // EOI
+]).toString("base64");
+
+function fakeImageBlock(format = "png") {
+  return format === "jpeg"
+    ? { type: "image", mimeType: "image/jpeg", data: TINY_JPEG_BASE64 }
+    : { type: "image", mimeType: "image/png", data: TINY_PNG_BASE64 };
+}
+
 const sessions = new Map();
 const endedSessions = new Set();
 
@@ -74,11 +92,13 @@ function handleToolCall(name, params = {}) {
         snapshot_id: "s0000002a",
         pid: params.pid,
         window_id: params.window_id,
+        max_image_dimension: params.max_image_dimension ?? null,
+        screenshot_format: params.screenshot_format ?? null,
         tree_markdown: "[14] button \"Start\" (s0000002a:14)\n[15] textfield \"Player\" (s0000002a:15)",
       };
       const content = [{ type: "text", text: JSON.stringify(out) }];
       if (params.include_screenshot !== false) {
-        content.push({ type: "image", mimeType: "image/png", data: TINY_PNG_BASE64 });
+        content.push(fakeImageBlock(params.screenshot_format ?? "png"));
       }
       return { structuredContent: out, content };
     }
@@ -107,6 +127,7 @@ function handleToolCall(name, params = {}) {
         button: params.button ?? "left",
         count: params.count ?? 1,
         from_zoom: Boolean(params.from_zoom),
+        post_action_wait: params.post_action_wait ?? null,
       };
       return { structuredContent: out, content: [{ type: "text", text: JSON.stringify(out) }] };
     }
@@ -175,11 +196,12 @@ function handleToolCall(name, params = {}) {
         window_id: params.window_id,
         delivery_mode: params.delivery_mode,
         foreground_fallback: params.foreground_fallback,
-        steps: (params.steps ?? []).map((s) => ({ tool: s.tool, ok: true })),
+        observe: params.observe ?? null,
+        steps: (params.steps ?? []).map((s) => ({ tool: s.tool, args: s.args ?? {}, ok: true })),
       };
       const content = [{ type: "text", text: JSON.stringify(out) }];
       if (params.observe?.include_screenshot) {
-        content.push({ type: "image", mimeType: "image/png", data: TINY_PNG_BASE64 });
+        content.push(fakeImageBlock(params.observe.screenshot_format ?? "png"));
       }
       return { structuredContent: out, content };
     }

@@ -34,6 +34,7 @@ export const ALLOWED_BATCH_STEP_TOOLS = Object.freeze([
   "click",
   "double_click",
   "right_click",
+  "move_cursor",
   "drag",
   "scroll",
   "type_text",
@@ -46,6 +47,10 @@ const ALLOWED_TOOL_SET = new Set(ALLOWED_MCP_TOOLS);
 const ALLOWED_BATCH_STEP_SET = new Set(ALLOWED_BATCH_STEP_TOOLS);
 
 const BG = "background";
+export const DEFAULT_IMAGE_DIMENSION = 1280;
+export const DEFAULT_SCREENSHOT_FORMAT = "jpeg";
+const SCREENSHOT_FORMATS = ["jpeg", "png"];
+const POST_ACTION_WAITS = ["none", "default"];
 const MOUSE_BUTTONS = ["left", "right", "middle"];
 const CLICK_ACTIONS = ["press", "show_menu", "pick", "confirm", "cancel", "open", "show_alternate_ui", "show_default_ui"];
 const SCROLL_DIRECTIONS = ["up", "down", "left", "right"];
@@ -103,6 +108,13 @@ const SESSION_PROP = {
 const OPTIONAL_POINT_PROPS = {
   x: { type: "number", description: "Optional window-local screenshot pixel X (pair with y)" },
   y: { type: "number", description: "Optional window-local screenshot pixel Y (pair with x)" },
+};
+
+const POST_ACTION_WAIT_PROP = {
+  type: "string",
+  enum: POST_ACTION_WAITS,
+  default: "none",
+  description: '"none" (default, fast) skips the 300ms dialog/menu wait; pass "default" when opening a native menu or dialog',
 };
 
 /** Canonicalizes a key chord (`["Command", "Shift", "Tab"]` -> `"cmd+shift+tab"`). */
@@ -173,6 +185,8 @@ export function sanitizeBatchSteps(steps) {
     if (step.tool === "hotkey") assertNonDisruptiveHotkey(args.keys);
     if (step.tool === "press_key" && args.modifiers?.length) assertNonDisruptiveHotkey([...args.modifiers, args.key]);
     if (step.tool !== "set_value") args.delivery_mode = BG;
+    if (step.tool === "move_cursor") args.scope = "window";
+    else args.post_action_wait ??= "none";
     return {
       tool: step.tool,
       args,
@@ -248,24 +262,70 @@ export async function callDriverTool(host, toolName, args = {}) {
   }
 }
 
+/** Extracts `{ width, height }` from a PNG or JPEG buffer without external dependencies. */
+export function readImageDimensions(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 11) return undefined;
+  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 3 < buf.length) {
+      if (buf[i] !== 0xff) {
+        i++;
+        continue;
+      }
+      while (i < buf.length && buf[i] === 0xff) i++;
+      if (i >= buf.length) break;
+      const marker = buf[i++];
+      if (marker === 0xd9 || marker === 0xda) break;
+      if ((marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) continue;
+      if (i + 1 >= buf.length) break;
+      const len = buf.readUInt16BE(i);
+      if (len < 2 || i + len > buf.length) break;
+      if (
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      ) {
+        if (len >= 7) return { width: buf.readUInt16BE(i + 5), height: buf.readUInt16BE(i + 3) };
+        break;
+      }
+      i += len;
+    }
+  }
+  return undefined;
+}
+
 /** Saves returned screenshots via `host.save` (auto-added to entry `files` by OhMyGame) without bloating `data` with base64. */
 async function withSavedScreenshots(host, prefix, parsed, fallbackText, fallbackData) {
   let screenshotFile;
-  if (parsed.images.length > 0 && host.project && typeof host.save === "function") {
+  let dims;
+  if (parsed.images.length > 0) {
     for (const [index, img] of parsed.images.entries()) {
-      const ext = img.mimeType === "image/jpeg" ? "jpg" : img.mimeType === "image/webp" ? "webp" : "png";
-      const filename = `${prefix}-${Date.now()}${index ? `-${index}` : ""}.${ext}`;
-      await host.save(filename, Buffer.from(img.data, "base64"));
-      if (index === 0) screenshotFile = `${MEDIA_REL_PREFIX}/${filename}`;
+      const buf = Buffer.from(img.data, "base64");
+      if (index === 0) dims = readImageDimensions(buf);
+      if (host.project && typeof host.save === "function") {
+        const ext = img.mimeType === "image/jpeg" ? "jpg" : img.mimeType === "image/webp" ? "webp" : "png";
+        const filename = `${prefix}-${Date.now()}${index ? `-${index}` : ""}.${ext}`;
+        await host.save(filename, buf);
+        if (index === 0) screenshotFile = `${MEDIA_REL_PREFIX}/${filename}`;
+      }
     }
   }
   const baseData = parsed.structured && typeof parsed.structured === "object" ? parsed.structured : fallbackData;
+  let text = parsed.text || fallbackText;
+  if (dims && !text.includes(`size=${dims.width}x${dims.height}`) && !text.includes(`${dims.width}×${dims.height}`)) {
+    text = `${text}\nCoordinate space: ${dims.width}x${dims.height} px`;
+  }
   return {
-    text: parsed.text || fallbackText,
+    text,
     data: {
       ...baseData,
       ...(parsed.images.length ? { screenshotCount: parsed.images.length } : {}),
       ...(screenshotFile ? { screenshotFile } : {}),
+      ...(dims ? { screenshotWidth: dims.width, screenshotHeight: dims.height } : {}),
     },
   };
 }
@@ -407,13 +467,15 @@ export default [
       properties: {
         ...WINDOW_PROPS,
         session: SESSION_PROP,
-        include_screenshot: { type: "boolean", default: true, description: "Capture background window PNG screenshot (default true)" },
+        include_screenshot: { type: "boolean", default: true, description: "Capture background window screenshot (default true)" },
         include_accessibility_tree: { type: "boolean", default: true, description: "Include element_token tree (default true)" },
         query: { type: "string", description: 'Case-insensitive element filter (e.g. "Play|Start|Save")' },
         since: { type: "string", description: 'Pass "latest" or a prior snapshot_id for diff-only reads' },
         max_elements: { type: "integer", minimum: 1, maximum: 2000 },
         max_depth: { type: "integer", minimum: 1, maximum: 50 },
-        max_image_dimension: { type: "integer", minimum: 0, default: 1280, description: "Long-edge pixel cap for faster capture (default 1280; 0 = native)" },
+        max_image_dimension: { type: "integer", minimum: 0, default: DEFAULT_IMAGE_DIMENSION, description: `Long-edge pixel cap (default ${DEFAULT_IMAGE_DIMENSION}, matches batch; 0 = native)` },
+        screenshot_format: { type: "string", enum: SCREENSHOT_FORMATS, default: DEFAULT_SCREENSHOT_FORMAT, description: 'Image format: "jpeg" (default, ~6x smaller) or "png"' },
+        screenshot_quality: { type: "integer", minimum: 1, maximum: 95, description: "JPEG quality 1-95 (default 85)" },
         tree_format: { type: "string", enum: TREE_FORMATS, default: "markdown" },
         timeout_ms: { type: "integer", minimum: 100, maximum: 120000 },
       },
@@ -421,17 +483,24 @@ export default [
     async run(input, host) {
       const { pid, window_id } = buildWindowTarget(input);
       const session = normalizeSession(input.session);
+      const includeScreenshot = input.include_screenshot ?? true;
       const parsed = await callDriverTool(host, "get_window_state", {
         pid,
         window_id,
         session,
-        include_screenshot: input.include_screenshot ?? true,
+        include_screenshot: includeScreenshot,
         include_accessibility_tree: input.include_accessibility_tree ?? true,
         query: input.query,
         since: input.since,
         max_elements: input.max_elements,
         max_depth: input.max_depth,
-        max_image_dimension: input.max_image_dimension ?? 1280,
+        ...(includeScreenshot
+          ? {
+              max_image_dimension: input.max_image_dimension ?? DEFAULT_IMAGE_DIMENSION,
+              screenshot_format: input.screenshot_format ?? DEFAULT_SCREENSHOT_FORMAT,
+              screenshot_quality: input.screenshot_quality,
+            }
+          : {}),
         tree_format: input.tree_format,
         timeout_ms: input.timeout_ms,
       });
@@ -503,6 +572,7 @@ export default [
         action: { type: "string", enum: CLICK_ACTIONS, description: "Optional AX semantic action (e.g. show_alternate_ui)" },
         from_zoom: { type: "boolean", description: "Set true when (x, y) comes from the last zoom crop" },
         capture_id: { type: "string", minLength: 1 },
+        post_action_wait: POST_ACTION_WAIT_PROP,
         session: SESSION_PROP,
       },
     },
@@ -527,6 +597,7 @@ export default [
         action: input.action,
         from_zoom: input.from_zoom,
         capture_id: input.capture_id,
+        post_action_wait: input.post_action_wait ?? "none",
         session: normalizeSession(input.session),
       });
       return {
@@ -554,6 +625,7 @@ export default [
         steps: { type: "integer", minimum: 1, maximum: 200 },
         duration_ms: { type: "integer", minimum: 0, maximum: 10000 },
         from_zoom: { type: "boolean" },
+        post_action_wait: POST_ACTION_WAIT_PROP,
         session: SESSION_PROP,
       },
     },
@@ -573,6 +645,7 @@ export default [
         steps: input.steps,
         duration_ms: input.duration_ms,
         from_zoom: input.from_zoom,
+        post_action_wait: input.post_action_wait ?? "none",
         session: normalizeSession(input.session),
       });
       return {
@@ -597,6 +670,7 @@ export default [
         direction: { type: "string", enum: SCROLL_DIRECTIONS },
         amount: { type: "integer", minimum: 1, maximum: 50, default: 3 },
         by: { type: "string", enum: SCROLL_UNITS, default: "line" },
+        post_action_wait: POST_ACTION_WAIT_PROP,
         session: SESSION_PROP,
       },
     },
@@ -613,6 +687,7 @@ export default [
         direction: input.direction,
         amount: input.amount ?? 3,
         by: input.by ?? "line",
+        post_action_wait: input.post_action_wait ?? "none",
         session: normalizeSession(input.session),
       });
       return {
@@ -636,6 +711,7 @@ export default [
         element_token: TOKEN_PROP,
         ...OPTIONAL_POINT_PROPS,
         delay_ms: { type: "integer", minimum: 0, maximum: 200 },
+        post_action_wait: POST_ACTION_WAIT_PROP,
         session: SESSION_PROP,
       },
     },
@@ -649,6 +725,7 @@ export default [
         element_token: input.element_token,
         ...optionalPoint(input),
         delay_ms: input.delay_ms,
+        post_action_wait: input.post_action_wait ?? "none",
         session: normalizeSession(input.session),
       });
       return { text: text || `Typed text in background window ${target.window_id}.`, data: structured ?? { target, delivery_mode: BG } };
@@ -668,6 +745,7 @@ export default [
         pid: WINDOW_PROPS.pid,
         element_token: TOKEN_PROP,
         value: { type: "string" },
+        post_action_wait: POST_ACTION_WAIT_PROP,
         session: SESSION_PROP,
       },
     },
@@ -677,6 +755,7 @@ export default [
         pid: input.pid,
         element_token: input.element_token,
         value: input.value,
+        post_action_wait: input.post_action_wait ?? "none",
         session: normalizeSession(input.session),
       });
       return { text: text || `Set value on ${input.element_token} in background.`, data: structured ?? { pid: input.pid, element_token: input.element_token } };
@@ -697,6 +776,7 @@ export default [
         modifiers: { type: "array", items: { type: "string" } },
         element_token: TOKEN_PROP,
         ...OPTIONAL_POINT_PROPS,
+        post_action_wait: POST_ACTION_WAIT_PROP,
         session: SESSION_PROP,
       },
     },
@@ -711,6 +791,7 @@ export default [
         modifiers: input.modifiers,
         element_token: input.element_token,
         ...optionalPoint(input),
+        post_action_wait: input.post_action_wait ?? "none",
         session: normalizeSession(input.session),
       });
       return { text: text || `Pressed "${input.key}" in background window ${target.window_id}.`, data: structured ?? { target, delivery_mode: BG } };
@@ -730,6 +811,7 @@ export default [
         keys: { type: "array", minItems: 2, items: { type: "string", minLength: 1 } },
         element_token: TOKEN_PROP,
         ...OPTIONAL_POINT_PROPS,
+        post_action_wait: POST_ACTION_WAIT_PROP,
         session: SESSION_PROP,
       },
     },
@@ -743,6 +825,7 @@ export default [
         keys: input.keys,
         element_token: input.element_token,
         ...optionalPoint(input),
+        post_action_wait: input.post_action_wait ?? "none",
         session: normalizeSession(input.session),
       });
       return {
@@ -774,6 +857,9 @@ export default [
             query: { type: "string" },
             since: { type: "string" },
             max_elements: { type: "integer", minimum: 1, maximum: 2000 },
+            max_image_dimension: { type: "integer", minimum: 0, default: DEFAULT_IMAGE_DIMENSION, description: `Matches observe default (${DEFAULT_IMAGE_DIMENSION}) so coordinates never drift` },
+            screenshot_format: { type: "string", enum: SCREENSHOT_FORMATS, default: DEFAULT_SCREENSHOT_FORMAT },
+            screenshot_quality: { type: "integer", minimum: 1, maximum: 95 },
           },
         },
         steps: {
@@ -812,6 +898,17 @@ export default [
     async run(input, host) {
       const { pid, window_id } = buildWindowTarget(input);
       const steps = sanitizeBatchSteps(input.steps);
+      const observe = input.observe
+        ? {
+            ...input.observe,
+            ...(input.observe.include_screenshot
+              ? {
+                  max_image_dimension: input.observe.max_image_dimension ?? DEFAULT_IMAGE_DIMENSION,
+                  screenshot_format: input.observe.screenshot_format ?? DEFAULT_SCREENSHOT_FORMAT,
+                }
+              : {}),
+          }
+        : undefined;
       const parsed = await callDriverTool(host, "run_steps", {
         pid,
         window_id,
@@ -820,7 +917,7 @@ export default [
         delay_ms: input.delay_ms,
         delivery_mode: BG,
         foreground_fallback: false,
-        observe: input.observe,
+        observe,
       });
       return withSavedScreenshots(
         host,

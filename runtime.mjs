@@ -14,10 +14,10 @@ import { gunzipSync, inflateRawSync } from "node:zlib";
 export const CUA_VERSION = "0.76.7";
 export const FAST_CURSOR_MOTION = Object.freeze({
   timing: "native",
-  glide_duration_ms: 160,
+  glide_duration_ms: 80,
   dwell_after_click_ms: 0,
 });
-const FAST_CURSOR_FLAGS = Object.freeze(["--glide-ms", "160", "--dwell-ms", "0"]);
+const FAST_CURSOR_FLAGS = Object.freeze(["--glide-ms", "80", "--dwell-ms", "0"]);
 const QUIET_ENV = Object.freeze({ CUA_DRIVER_RS_TELEMETRY_ENABLED: "0", CUA_LOG: "error" });
 const VERSION_FILE = "cua-version.txt";
 const RELEASE_BASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_VERSION}`;
