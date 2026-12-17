@@ -10,7 +10,7 @@
 // `agents: false` so it powers the OhMyGame panel without adding noise to the
 // agent's MCP tool list.
 
-import { CUA_VERSION, isManagedExecutable, isManagedOutdated, prepareRuntime, readManagedVersion, resolveMcpServer } from "./runtime.mjs";
+import { CUA_VERSION, FAST_CURSOR_MOTION, invalidateMcpServer, isManagedExecutable, isManagedOutdated, prepareRuntime, readManagedVersion, resolveMcpServer } from "./runtime.mjs";
 
 export const ALLOWED_MCP_TOOLS = Object.freeze([
   "list_windows",
@@ -217,8 +217,16 @@ export async function callDriverTool(host, toolName, args = {}) {
   assertBackgroundArgs(args, toolName);
   const server = await resolveMcpServer(host);
   const cleanArgs = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
-  const raw = await host.mcp(server, "tools/call", { name: toolName, arguments: cleanArgs });
-  return parseMcpResult(toolName, raw);
+  try {
+    const raw = await host.mcp(server, "tools/call", { name: toolName, arguments: cleanArgs });
+    return parseMcpResult(toolName, raw);
+  } catch (cause) {
+    const msg = cause instanceof Error ? cause.message : String(cause);
+    if (/MCP server stopped|didn't start|ENOENT|ECONNREFUSED|not listening/i.test(msg)) {
+      invalidateMcpServer();
+    }
+    throw cause;
+  }
 }
 
 /** Saves returned screenshots via `host.save` (auto-added to entry `files` by OhMyGame) without bloating `data` with base64. */
@@ -384,7 +392,7 @@ export default [
         since: { type: "string", description: 'Pass "latest" or a prior snapshot_id for diff-only reads' },
         max_elements: { type: "integer", minimum: 1, maximum: 2000 },
         max_depth: { type: "integer", minimum: 1, maximum: 50 },
-        max_image_dimension: { type: "integer", minimum: 0 },
+        max_image_dimension: { type: "integer", minimum: 0, default: 1280, description: "Long-edge pixel cap for faster capture (default 1280; 0 = native)" },
         tree_format: { type: "string", enum: TREE_FORMATS, default: "markdown" },
         timeout_ms: { type: "integer", minimum: 100, maximum: 120000 },
       },
@@ -402,7 +410,7 @@ export default [
         since: input.since,
         max_elements: input.max_elements,
         max_depth: input.max_depth,
-        max_image_dimension: input.max_image_dimension,
+        max_image_dimension: input.max_image_dimension ?? 1280,
         tree_format: input.tree_format,
         timeout_ms: input.timeout_ms,
       });
@@ -909,11 +917,15 @@ export default [
     ],
     async run(input, host) {
       const session = normalizeSession(input.session);
-      const tool = input.action === "end" ? "end_session" : "start_session";
-      const { text, structured } = await callDriverTool(host, tool, { session });
+      const isEnd = input.action === "end";
+      const tool = isEnd ? "end_session" : "start_session";
+      const { text, structured } = await callDriverTool(host, tool, {
+        session,
+        ...(!isEnd ? { cursor_motion: FAST_CURSOR_MOTION } : {}),
+      });
       return {
-        text: text || `${input.action === "end" ? "Ended" : "Started"} background session${session ? ` "${session}"` : ""}.`,
-        data: structured ?? { ...(input.action === "end" ? { ended: true } : {}), session: session ?? "implicit" },
+        text: text || `${isEnd ? "Ended" : "Started"} background session${session ? ` "${session}"` : ""}.`,
+        data: structured ?? { ...(isEnd ? { ended: true } : {}), session: session ?? "implicit" },
       };
     },
   },

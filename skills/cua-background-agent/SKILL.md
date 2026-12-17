@@ -23,6 +23,6 @@ Use this plugin when you need to observe and operate an already-open application
    - Native buttons/controls: `omg cua-driver click --pid <pid> --window-id <id> --element-token <token>`.
    - Canvas / game / custom surfaces: `omg cua-driver click` / `drag` / `scroll` with window-local `(x, y)` from the screenshot.
    - Keyboard: `omg cua-driver type`, `key`, or `hotkey` (focus-hijacking shortcuts like `cmd+tab`, `cmd+space`, `cmd+l`, `cmd+q`, `cmd+1..9` are automatically blocked).
-4. **Batch known multi-step actions**: When you already know 2+ steps (e.g. fill fields then click Submit, or press a key sequence), send one `omg cua-driver batch` with `observe: { since: "latest" }` instead of separate tool calls.
+4. **Stay fast — batch known actions and skip redundant screenshots**: Whenever you already know 2+ actions (e.g. fill fields then click Submit, or press a key sequence), ALWAYS send one `omg cua-driver batch` with `observe: { since: "latest", include_screenshot: false }` instead of separate tool calls. Only request `include_screenshot: true` when you visually need to inspect pixels/layout.
 5. **Verify deterministically**: Use `omg cua-driver verify` with bounded `expect` predicates (element exists/enabled/selected/value_equals or window bounds) instead of polling screenshots in a loop.
 6. **Finish cleanly**: End the session (`omg cua-driver session end <name>`) so the floating Agent Cursor disappears cleanly.

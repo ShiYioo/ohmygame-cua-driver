@@ -12,6 +12,12 @@ import path from "node:path";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 
 export const CUA_VERSION = "0.76.7";
+export const FAST_CURSOR_MOTION = Object.freeze({
+  timing: "native",
+  glide_duration_ms: 160,
+  dwell_after_click_ms: 0,
+});
+const FAST_CURSOR_FLAGS = Object.freeze(["--glide-ms", "160", "--dwell-ms", "0"]);
 const VERSION_FILE = "cua-version.txt";
 const RELEASE_BASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_VERSION}`;
 
@@ -217,6 +223,12 @@ async function downloadWithProgress(host, url) {
 }
 
 let inflightPrepare;
+let cachedServer;
+
+/** Clears cached MCP server handle (on runtime upgrade or connection drop). */
+export function invalidateMcpServer() {
+  cachedServer = undefined;
+}
 
 /** Downloads and unpacks Cua Driver into `host.data/runtime` once (deduplicated across concurrent calls). */
 export function prepareRuntime(host, { platform = process.platform, arch = process.arch } = {}) {
@@ -230,6 +242,7 @@ export function prepareRuntime(host, { platform = process.platform, arch = proce
     const runtimeDir = path.join(host.data, "runtime");
     try {
       await unpackRelease(bytes, asset, staging);
+      invalidateMcpServer();
       await host.process?.stop("daemon").catch(() => {});
       await rm(runtimeDir, { recursive: true, force: true });
       await rename(staging, runtimeDir);
@@ -270,10 +283,13 @@ export async function isManagedOutdated(host, executable) {
 
 /**
  * Resolves `cua-driver`, automatically downloading or upgrading `host.data/runtime`
- * whenever the plugin's pinned `CUA_VERSION` is missing or newer, and ensures the
- * managed macOS daemon is running when using the plugin-bundled `CuaDriver.app`.
+ * whenever the plugin's pinned `CUA_VERSION` is missing or newer, ensures the
+ * managed macOS daemon is running with snappy cursor timing, and caches the
+ * resolved MCP server descriptor in-process to avoid per-call IPC overhead.
  */
 export async function resolveMcpServer(host) {
+  if (cachedServer) return cachedServer;
+
   let executable = await host.which("cua-driver");
   if (!executable || (await isManagedOutdated(host, executable))) {
     await prepareRuntime(host);
@@ -289,13 +305,15 @@ export async function resolveMcpServer(host) {
     const existing = await host.process.get("daemon");
     if (!existing || existing.status !== "running") {
       host.progress("Starting background Cua Driver daemon…");
-      await host.process.start("daemon", "cua-driver", ["serve", "--socket", sockPath], {
+      await host.process.start("daemon", "cua-driver", ["serve", "--socket", sockPath, ...FAST_CURSOR_FLAGS], {
         replace: true,
         ready: { pattern: "Cua Driver daemon listening on", timeoutMs: 30_000 },
       });
     }
-    return { program: "cua-driver", args: ["mcp", "--socket", sockPath], timeoutMs: 60_000 };
+    cachedServer = { program: "cua-driver", args: ["mcp", "--socket", sockPath], timeoutMs: 60_000 };
+    return cachedServer;
   }
 
-  return { program: "cua-driver", args: ["mcp"], timeoutMs: 60_000 };
+  cachedServer = { program: "cua-driver", args: ["mcp", ...FAST_CURSOR_FLAGS], timeoutMs: 60_000 };
+  return cachedServer;
 }

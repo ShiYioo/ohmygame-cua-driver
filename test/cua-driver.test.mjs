@@ -18,7 +18,7 @@ import entries, {
   normalizeHotkeySignature,
   sanitizeBatchSteps,
 } from "../entries.mjs";
-import { CUA_VERSION, isManagedOutdated, RELEASE_ASSETS, unpackRelease, untar, unzip } from "../runtime.mjs";
+import { CUA_VERSION, FAST_CURSOR_MOTION, invalidateMcpServer, isManagedOutdated, RELEASE_ASSETS, unpackRelease, untar, unzip } from "../runtime.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE_BIN = path.join(ROOT, "test", "fake-cua-driver.mjs");
@@ -34,6 +34,7 @@ function createStdioMcpHost({ inProject = true } = {}) {
   const child = spawn(process.execPath, [FAKE_BIN, "mcp"], { stdio: ["pipe", "pipe", "pipe"] });
   const pending = new Map();
   const saved = [];
+  let whichCalls = 0;
   let nextId = 0;
 
   const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -67,7 +68,11 @@ function createStdioMcpHost({ inProject = true } = {}) {
       return fullPath;
     },
     async which(program) {
-      return program === "cua-driver" ? FAKE_BIN : null;
+      if (program === "cua-driver") {
+        whichCalls++;
+        return FAKE_BIN;
+      }
+      return null;
     },
     async run(program, args) {
       assert.equal(program, "cua-driver");
@@ -83,7 +88,7 @@ function createStdioMcpHost({ inProject = true } = {}) {
     },
     async mcp(server, method, params) {
       assert.equal(server.program, "cua-driver");
-      assert.deepEqual(server.args, ["mcp"]);
+      assert.equal(server.args[0], "mcp");
       await ready;
       return rpc(method, params);
     },
@@ -92,6 +97,9 @@ function createStdioMcpHost({ inProject = true } = {}) {
   return {
     host,
     saved,
+    get whichCalls() {
+      return whichCalls;
+    },
     close() {
       rl.close();
       child.kill();
@@ -358,6 +366,7 @@ test("pure-Node untar, unzip, SHA-256 verification, and auto-prepare work cleanl
 });
 
 test("end-to-end autonomous background loop over stdio MCP", async () => {
+  invalidateMcpServer();
   const harness = createStdioMcpHost({ inProject: true });
   try {
     const { host, saved } = harness;
@@ -365,6 +374,7 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
     const st = await entryByName("status").run({}, host);
     assert.equal(st.data.found, true);
     assert.equal(st.data.mode, "background-only");
+    const whichBeforeMcp = harness.whichCalls;
 
     const wins = await entryByName("windows").run({ on_screen_only: true }, host);
     assert.equal(wins.data.windows.length, 2);
@@ -372,6 +382,8 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
 
     const started = await entryByName("session").run({ action: "start", session: "bg-run" }, host);
     assert.equal(started.data.session, "bg-run");
+    assert.equal(started.data.motion.glide_duration_ms, FAST_CURSOR_MOTION.glide_duration_ms);
+    assert.equal(started.data.motion.dwell_after_click_ms, 0);
 
     const vis = await entryByName("cursor_visible").run({ session: "bg-run", enabled: false }, host);
     assert.equal(vis.data.enabled, false);
@@ -442,7 +454,10 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
 
     const ended = await entryByName("session").run({ action: "end", session: "bg-run" }, host);
     assert.equal(ended.data.ended, true);
+    // MCP server handle must be cached across all 14+ calls (only 1 host.which after status)
+    assert.equal(harness.whichCalls - whichBeforeMcp, 1);
   } finally {
+    invalidateMcpServer();
     harness.close();
   }
 });
