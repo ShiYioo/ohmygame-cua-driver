@@ -5,149 +5,77 @@
     <link rel="stylesheet" href="/_ohmygame/plugin-ui.css" />
     <script type="module" src="/_ohmygame/ui/1/index.js"></script>
     <style>
-      .hint { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
-      .status-bar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: var(--space-2);
-        padding: var(--space-2) var(--space-3);
-        background: var(--color-surface-raised);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+      .hint {
+        margin: 0;
+        color: var(--color-text-secondary);
+        font-size: var(--text-sm);
+        line-height: 1.5;
       }
       .stage {
         display: flex;
         align-items: center;
         justify-content: center;
-        min-height: 140px;
+        min-height: 180px;
+        padding: var(--space-3);
+        text-align: center;
         background: var(--color-stage, var(--color-surface-raised));
         border: 1px solid var(--color-border);
         border-radius: var(--radius-md);
         overflow: hidden;
       }
-      .stage omg-image { width: 100%; max-height: 260px; }
-      .mono { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); }
+      .stage omg-image {
+        width: 100%;
+        max-height: 300px;
+      }
+      .row-between {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-2);
+      }
     </style>
     <script type="module" src="panel.js"></script>
   </head>
   <body>
     <omg-panel id="app">
-      <omg-input slot="header" id="session-input" value="ohmygame" placeholder="session" aria-label="Session"></omg-input>
-      <omg-button slot="header" id="btn-capture" variant="primary" data-i18n="capture"></omg-button>
+      <omg-badge slot="header" id="status-badge" tone="neutral"></omg-badge>
       <omg-button slot="header" id="btn-refresh" variant="ghost" data-i18n="refresh"></omg-button>
 
-      <omg-stack direction="column" gap="3">
+      <omg-stack direction="column" gap="4">
         <omg-banner id="error-banner" tone="bad" role="alert" hidden></omg-banner>
 
-        <div class="status-bar">
-          <omg-stack direction="row" gap="2" align="center" wrap>
-            <omg-badge id="driver-badge" tone="neutral"></omg-badge>
-            <omg-badge id="policy-badge" tone="info" data-i18n="policy"></omg-badge>
-          </omg-stack>
-          <span id="driver-meta" class="mono"></span>
-        </div>
-
-        <omg-card id="setup-card" data-i18n-heading="setupHeading" data-i18n-description="setupDesc" hidden>
-          <omg-stack direction="column" gap="2">
+        <!-- First-time one-click setup -->
+        <omg-card id="setup-view" data-i18n-heading="setupTitle" data-i18n-description="setupDesc" hidden>
+          <omg-stack direction="column" gap="3">
             <omg-progress id="setup-progress" value="0" max="100" hidden></omg-progress>
             <omg-stack direction="row" gap="2" align="center">
-              <omg-button id="btn-prepare" variant="primary" data-i18n="prepareBtn"></omg-button>
-              <span id="setup-status" class="hint"></span>
+              <omg-button id="btn-setup" variant="primary" data-i18n="setupBtn"></omg-button>
+              <span id="setup-note" class="hint"></span>
             </omg-stack>
           </omg-stack>
         </omg-card>
 
-        <div id="workspace-area">
-          <omg-stack direction="column" gap="3">
-            <omg-section data-i18n-heading="secTarget">
-          <omg-stack direction="column" gap="2">
-            <omg-select id="sel-window" value="" data-i18n-label="windowLabel"></omg-select>
-            <omg-stack direction="row" gap="2" wrap>
-              <omg-button id="btn-windows" variant="secondary" data-i18n="reloadWindows"></omg-button>
-              <omg-button id="btn-start" variant="ghost" data-i18n="startSession"></omg-button>
-              <omg-button id="btn-end" variant="ghost" data-i18n="endSession"></omg-button>
-            </omg-stack>
-          </omg-stack>
-        </omg-section>
-
-        <div class="stage">
-          <span id="preview-empty" class="hint" data-i18n="previewEmpty"></span>
-          <omg-image id="preview-img" fit="contain" hidden></omg-image>
-        </div>
-
-        <omg-tabs id="tabs" value="actions">
-          <omg-tab name="actions" data-i18n-heading="tabActions">
-            <omg-stack direction="column" gap="3">
-              <omg-section data-i18n-heading="secMouse">
-                <omg-stack direction="column" gap="2">
-                  <omg-grid columns="2" gap="2">
-                    <omg-input id="in-x" type="number" value="200" data-i18n-label="x"></omg-input>
-                    <omg-input id="in-y" type="number" value="200" data-i18n-label="y"></omg-input>
-                  </omg-grid>
-                  <omg-stack direction="row" gap="2" wrap>
-                    <omg-button id="btn-click" variant="secondary" data-i18n="click"></omg-button>
-                    <omg-button id="btn-scroll-down" variant="ghost" data-i18n="scrollDown"></omg-button>
-                    <omg-button id="btn-scroll-up" variant="ghost" data-i18n="scrollUp"></omg-button>
-                  </omg-stack>
-                </omg-stack>
-              </omg-section>
-
-              <omg-section data-i18n-heading="secKeyboard">
-                <omg-stack direction="column" gap="2">
-                  <omg-input id="in-text" value="" placeholder="hello" data-i18n-label="textLabel"></omg-input>
-                  <omg-stack direction="row" gap="2" wrap>
-                    <omg-button id="btn-type" variant="secondary" data-i18n="typeBtn"></omg-button>
-                    <omg-input id="in-key" value="return" data-i18n-label="keyLabel"></omg-input>
-                    <omg-button id="btn-key" variant="ghost" data-i18n="keyBtn"></omg-button>
-                  </omg-stack>
-                </omg-stack>
-              </omg-section>
-            </omg-stack>
-          </omg-tab>
-
-          <omg-tab name="cursor" data-i18n-heading="tabCursor">
-            <omg-section data-i18n-heading="secCursor">
+        <!-- Minimal ready view -->
+        <div id="ready-view" hidden>
+          <omg-stack direction="column" gap="4">
+            <omg-section data-i18n-heading="stepPick">
               <omg-stack direction="column" gap="2">
-                <omg-switch id="sw-enabled" checked data-i18n-label="swEnabled"></omg-switch>
-                <omg-switch id="sw-badge" checked data-i18n-label="swBadge"></omg-switch>
-                <omg-grid columns="2" gap="2">
-                  <omg-select id="sel-style" value="signature_arc" data-i18n-label="style">
-                    <option value="signature_arc">signature_arc</option>
-                    <option value="spring_settle">spring_settle</option>
-                    <option value="magnetic">magnetic</option>
-                    <option value="comet_swoop">comet_swoop</option>
-                    <option value="adaptive">adaptive</option>
-                    <option value="classic">classic</option>
-                  </omg-select>
-                  <omg-select id="sel-timing" value="steady" data-i18n-label="timing">
-                    <option value="steady">steady</option>
-                    <option value="relaxed">relaxed</option>
-                    <option value="calm">calm</option>
-                    <option value="native">native</option>
-                    <option value="fitts">fitts</option>
-                    <option value="deliberate">deliberate</option>
-                    <option value="fixed">fixed</option>
-                  </omg-select>
-                </omg-grid>
-                <omg-grid columns="2" gap="2">
-                  <omg-input id="in-theme" value="cua.default" data-i18n-label="themeId"></omg-input>
-                  <omg-select id="sel-reduced" value="auto" data-i18n-label="reducedMotion">
-                    <option value="auto">auto</option>
-                    <option value="on">on</option>
-                    <option value="off">off</option>
-                  </omg-select>
-                </omg-grid>
-                <omg-stack direction="row" gap="2" wrap>
-                  <omg-button id="btn-apply-cursor" variant="secondary" data-i18n="applyCursor"></omg-button>
-                  <omg-button id="btn-inspect-cursor" variant="ghost" data-i18n="inspectCursor"></omg-button>
-                </omg-stack>
+                <omg-select id="sel-window" value=""></omg-select>
+                <p id="pick-hint" class="hint" data-i18n="pickHint"></p>
               </omg-stack>
             </omg-section>
-          </omg-tab>
-        </omg-tabs>
 
-            <omg-log id="activity-log" follow data-i18n-empty="emptyLog"></omg-log>
+            <omg-section data-i18n-heading="stepPreview">
+              <omg-button slot="actions" id="btn-preview" variant="primary" data-i18n="previewBtn"></omg-button>
+              <div class="stage">
+                <span id="preview-empty" class="hint" data-i18n="previewEmpty"></span>
+                <omg-image id="preview-img" fit="contain" hidden></omg-image>
+              </div>
+            </omg-section>
+
+            <div class="row-between">
+              <omg-switch id="sw-cursor" checked data-i18n-label="cursorToggle" data-i18n-hint="cursorHint"></omg-switch>
+            </div>
           </omg-stack>
         </div>
       </omg-stack>
