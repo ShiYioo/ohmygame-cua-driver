@@ -140,7 +140,7 @@ test("manifest, skill, panel, and agent vs panel-only entry split conform to OhM
     "verify",
     "session",
   ]);
-  assert.deepEqual(uiOnlyEntries, ["cursor_visible"]);
+  assert.deepEqual(uiOnlyEntries, ["preview", "cursor_visible"]);
 
   // Agent-visible `session` must stay minimal (no cursor decoration params).
   assert.deepEqual(Object.keys(entryByName("session").input.properties).sort(), ["action", "session"]);
@@ -406,6 +406,13 @@ test("end-to-end autonomous background loop over stdio MCP", async () => {
 
     const vis = await entryByName("cursor_visible").run({ session: "bg-run", enabled: false }, host);
     assert.equal(vis.data.enabled, false);
+
+    // Panel-only live preview returns an inline data URL with display_only=true and zero disk writes
+    const prev = await entryByName("preview").run({ pid, window_id }, host);
+    assert.match(prev.data.imageUrl, /^data:image\/jpeg;base64,/);
+    assert.equal(prev.data.width, 1280);
+    assert.equal(prev.data.height, 720);
+    assert.equal(saved.length, 0);
 
     // observe & zoom save via host.save and return project-relative screenshotFile (no base64 bloat)
     const obs = await entryByName("observe").run({ pid, window_id, session: "bg-run", query: "Start" }, host);

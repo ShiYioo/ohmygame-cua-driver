@@ -23,9 +23,12 @@
         border-radius: var(--radius-md);
         overflow: hidden;
       }
-      .stage omg-image {
+      .stage img.preview-img {
+        display: block;
         width: 100%;
         max-height: 300px;
+        object-fit: contain;
+        border-radius: var(--radius-md);
       }
     </style>
     <script type="module" src="panel.js"></script>
@@ -60,10 +63,10 @@
             </omg-section>
 
             <omg-section data-i18n-heading="stepPreview">
-              <omg-button slot="actions" id="btn-preview" variant="primary" data-i18n="previewBtn"></omg-button>
+              <omg-button slot="actions" id="btn-preview" variant="primary"></omg-button>
               <div class="stage">
                 <span id="preview-empty" class="hint" data-i18n="previewEmpty"></span>
-                <omg-image id="preview-img" fit="contain" hidden></omg-image>
+                <img id="preview-img" class="preview-img" alt="" draggable="false" hidden />
               </div>
             </omg-section>
 

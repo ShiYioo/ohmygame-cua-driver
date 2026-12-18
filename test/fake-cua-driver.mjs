@@ -113,8 +113,11 @@ function handleToolCall(name, params = {}) {
         snapshot_id: "s0000002a",
         pid: params.pid,
         window_id: params.window_id,
+        display_only: Boolean(params.display_only),
+        max_dimension: params.max_dimension ?? null,
         max_image_dimension: params.max_image_dimension ?? null,
         screenshot_format: params.screenshot_format ?? null,
+        screenshot_quality: params.screenshot_quality ?? null,
         ...(params.include_screenshot !== false ? { screenshot_width: 1280, screenshot_height: 720 } : {}),
         tree_markdown: "[14] button \"Start\" (s0000002a:14)\n[15] textfield \"Player\" (s0000002a:15)",
       };

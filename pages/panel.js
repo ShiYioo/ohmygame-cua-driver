@@ -1,5 +1,5 @@
 // Minimal, beginner-friendly panel for Cua Driver (Background Agent).
-// Only 3 user actions: 1-click setup -> pick a window (with preview) -> toggle AI cursor.
+// Only 3 user actions: 1-click setup -> pick a window (with live preview) -> toggle AI cursor.
 
 const I18N = {
   en: {
@@ -19,8 +19,9 @@ const I18N = {
     noWindows: "No open windows found — click Refresh",
     pickHint: "Once chosen, just ask AI in chat to operate it. You can keep doing your own work.",
     stepPreview: "2. Window preview",
-    previewBtn: "Preview",
-    previewEmpty: "Click Preview to check the window quietly in the background.",
+    previewStart: "Live Preview",
+    previewStop: "Stop Preview",
+    previewEmpty: "Click Live Preview to watch window activity quietly in the background.",
     cursorToggle: "Show AI floating cursor",
     cursorHint: "See where AI is clicking without moving your real mouse.",
     needWindow: "Choose a window first.",
@@ -42,9 +43,10 @@ const I18N = {
     stepPick: "1. 选择要让 AI 操作的窗口",
     noWindows: "暂未找到打开的窗口，请点右上角刷新",
     pickHint: "选好后直接在左侧聊天让 AI 帮你操作即可，你可以继续做自己的事。",
-    stepPreview: "2. 确认窗口画面",
-    previewBtn: "后台预览",
-    previewEmpty: "点「后台预览」悄悄看一眼窗口画面，不会弹窗也不会抢焦点。",
+    stepPreview: "2. 窗口实时画面",
+    previewStart: "实时预览",
+    previewStop: "停止预览",
+    previewEmpty: "点「实时预览」在后台悄悄查看窗口活动，不弹窗也不抢焦点。",
     cursorToggle: "显示 AI 悬浮光标",
     cursorHint: "让你看到 AI 正在点哪里，但不会移动你的真实鼠标。",
     needWindow: "请先选择一个窗口。",
@@ -55,8 +57,11 @@ const I18N = {
 const t = I18N[document.documentElement.lang] ?? I18N.en;
 const $ = (id) => document.getElementById(id);
 const DEFAULT_SESSION = "ohmygame";
+const PREVIEW_INTERVAL_MS = 800;
 
-const state = { ready: false, windows: [], selected: null };
+const state = { ready: false, windows: [], selected: null, live: false };
+let previewTimer = null;
+let previewGen = 0;
 
 function applyI18n() {
   for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t[el.dataset.i18n] ?? "";
@@ -65,6 +70,7 @@ function applyI18n() {
       el.setAttribute(attr, t[el.getAttribute(`data-i18n-${attr}`)] ?? "");
     }
   }
+  syncPreviewButton();
 }
 
 function showError(message = "") {
@@ -103,20 +109,28 @@ function normalizeWindows(data) {
 }
 
 function renderWindows() {
+  const prevKey = state.selected ? `${state.selected.pid}:${state.selected.window_id}` : "";
   const sel = $("sel-window");
   sel.innerHTML = "";
   if (state.windows.length === 0) {
     sel.appendChild(new Option(t.noWindows, ""));
     sel.value = "";
     state.selected = null;
+    stopLive();
+    clearPreview();
     $("btn-preview").disabled = true;
     return;
   }
   for (const w of state.windows) sel.appendChild(new Option(w.label, `${w.pid}:${w.window_id}`));
   state.selected =
     (state.selected && state.windows.find((w) => w.pid === state.selected.pid && w.window_id === state.selected.window_id)) ?? state.windows[0];
-  sel.value = `${state.selected.pid}:${state.selected.window_id}`;
+  const nextKey = `${state.selected.pid}:${state.selected.window_id}`;
+  sel.value = nextKey;
   $("btn-preview").disabled = false;
+  if (prevKey && prevKey !== nextKey) {
+    clearPreview();
+    if (state.live) restartLive();
+  }
 }
 
 function formatError(cause) {
@@ -140,9 +154,82 @@ async function run(btnId, fn) {
 }
 
 function clearPreview() {
-  $("preview-img").hidden = true;
-  $("preview-img").removeAttribute("file");
+  const img = $("preview-img");
+  img.hidden = true;
+  img.removeAttribute("src");
   $("preview-empty").hidden = false;
+}
+
+function syncPreviewButton() {
+  const btn = $("btn-preview");
+  btn.textContent = state.live ? t.previewStop : t.previewStart;
+  btn.setAttribute("variant", state.live ? "ghost" : "primary");
+}
+
+function cancelPreviewTimer() {
+  if (previewTimer !== null) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+  previewGen++;
+}
+
+function stopLive() {
+  state.live = false;
+  cancelPreviewTimer();
+  $("btn-preview").removeAttribute("busy");
+  syncPreviewButton();
+}
+
+async function pollPreview(gen, firstFrame = false) {
+  if (gen !== previewGen || !state.live || document.hidden || !state.selected) return;
+  const target = state.selected;
+  const btn = $("btn-preview");
+  if (firstFrame) btn.setAttribute("busy", "");
+  try {
+    const res = await omg.call("cua_driver_preview", {
+      pid: target.pid,
+      window_id: target.window_id,
+    });
+    if (gen !== previewGen || !state.live) return;
+    const url = res?.data?.imageUrl;
+    if (url) {
+      const img = $("preview-img");
+      img.src = url;
+      img.hidden = false;
+      $("preview-empty").hidden = true;
+    }
+    showError();
+  } catch (cause) {
+    if (gen !== previewGen) return;
+    stopLive();
+    showError(formatError(cause));
+    return;
+  } finally {
+    if (firstFrame) btn.removeAttribute("busy");
+  }
+  if (gen === previewGen && state.live && !document.hidden) {
+    previewTimer = setTimeout(() => void pollPreview(gen, false), PREVIEW_INTERVAL_MS);
+  }
+}
+
+function startLive() {
+  if (!state.selected) {
+    showError(t.needWindow);
+    return;
+  }
+  showError();
+  state.live = true;
+  cancelPreviewTimer();
+  syncPreviewButton();
+  void pollPreview(previewGen, true);
+}
+
+function restartLive() {
+  cancelPreviewTimer();
+  if (state.live && !document.hidden && state.selected) {
+    void pollPreview(previewGen, true);
+  }
 }
 
 async function loadReadyState() {
@@ -159,11 +246,14 @@ async function loadReadyState() {
   $("setup-view").hidden = state.ready;
   $("ready-view").hidden = !state.ready;
 
-  if (state.ready) {
-    const wins = await omg.call("cua_driver_windows", { on_screen_only: true });
-    state.windows = normalizeWindows(wins?.data);
-    renderWindows();
+  if (!state.ready) {
+    stopLive();
+    clearPreview();
+    return;
   }
+  const wins = await omg.call("cua_driver_windows", { on_screen_only: true });
+  state.windows = normalizeWindows(wins?.data);
+  renderWindows();
 }
 
 async function refresh() {
@@ -200,26 +290,13 @@ function wireEvents() {
     state.selected = state.windows.find((w) => `${w.pid}:${w.window_id}` === val) ?? null;
     clearPreview();
     publishState();
+    if (state.live) restartLive();
   });
 
-  $("btn-preview").addEventListener("click", () =>
-    void run("btn-preview", async () => {
-      if (!state.selected) throw new Error(t.needWindow);
-      const res = await omg.call("cua_driver_observe", {
-        pid: state.selected.pid,
-        window_id: state.selected.window_id,
-        session: DEFAULT_SESSION,
-        include_screenshot: true,
-        include_accessibility_tree: false,
-      });
-      const file = res?.data?.screenshotFile;
-      if (file) {
-        $("preview-img").setAttribute("file", file);
-        $("preview-img").hidden = false;
-        $("preview-empty").hidden = true;
-      }
-    }),
-  );
+  $("btn-preview").addEventListener("click", () => {
+    if (state.live) stopLive();
+    else startLive();
+  });
 
   $("sw-cursor").addEventListener("change", () =>
     void run(null, async () => {
@@ -229,6 +306,13 @@ function wireEvents() {
       });
     }),
   );
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelPreviewTimer();
+    else if (state.live && state.selected) restartLive();
+  });
+
+  window.addEventListener("pagehide", () => cancelPreviewTimer());
 }
 
 applyI18n();

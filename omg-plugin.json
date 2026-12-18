@@ -4,7 +4,7 @@
     "en": "Cua Driver (Background Agent)",
     "zh-CN": "Cua Driver（后台不打扰 Agent）"
   },
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": {
     "en": "Out-of-the-box non-intrusive background GUI operation via Cua Driver: auto-downloads the runtime and lets AI observe, click, drag, scroll, type, and verify windows without stealing focus",
     "zh-CN": "开箱即用的 Cua Driver 后台不打扰插件：自动下载官方运行时，支持 AI 后台截图、点击、拖拽、滚轮、键入与状态校验，不抢焦点也不打扰你的操作"

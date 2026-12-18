@@ -1030,7 +1030,51 @@ export default [
     },
   },
 
-  // ── 6. Panel-Only Floating Agent Cursor Toggle (`agents: false`) ───────────
+  // ── 6. Panel-Only UI Entries (`agents: false`) ─────────────────────────────
+
+  {
+    name: "preview",
+    summary: "Capture a lightweight display-only JPEG frame for the panel's live preview without saving to disk or touching agent snapshots",
+    risk: "read",
+    scope: "global",
+    agents: false,
+    input: {
+      type: "object",
+      required: ["pid", "window_id"],
+      properties: {
+        ...WINDOW_PROPS,
+        max_dimension: { type: "integer", minimum: 240, maximum: 1280, default: 720 },
+        quality: { type: "integer", minimum: 30, maximum: 90, default: 65 },
+      },
+    },
+    async run(input, host) {
+      const { pid, window_id } = buildWindowTarget(input);
+      const parsed = await callDriverTool(host, "get_window_state", {
+        pid,
+        window_id,
+        include_screenshot: true,
+        include_accessibility_tree: false,
+        display_only: true,
+        max_dimension: input.max_dimension ?? 720,
+        screenshot_format: "jpeg",
+        screenshot_quality: input.quality ?? 65,
+      });
+      const img = parsed.images[0];
+      if (!img) {
+        throw new Error(`No preview frame was returned for window ${window_id}.`);
+      }
+      return {
+        text: `Captured live preview frame for window ${window_id}.`,
+        data: {
+          pid,
+          window_id,
+          imageUrl: `data:${img.mimeType};base64,${img.data}`,
+          ...(Number.isInteger(parsed.structured?.screenshot_width) ? { width: parsed.structured.screenshot_width } : {}),
+          ...(Number.isInteger(parsed.structured?.screenshot_height) ? { height: parsed.structured.screenshot_height } : {}),
+        },
+      };
+    },
+  },
 
   {
     name: "cursor_visible",
